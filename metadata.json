@@ -1,0 +1,6 @@
+{
+  "name": "BiyaheKo: Student Fare Tracker",
+  "description": "An offline-first mobile web application for student tricycle fare monitoring, GPS distance calculation, school ID verification, and fare-dispute reporting in Bulan, Sorsogon.",
+  "requestFramePermissions": ["geolocation", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

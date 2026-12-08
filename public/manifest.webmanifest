@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "BiyaheKo: Student Fare Tracker",
+  "short_name": "BiyaheKo",
+  "description": "Offline-first student tricycle fare monitoring, GPS distance estimation, and dispute reporting in Bulan, Sorsogon.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0F766E",
+  "background_color": "#F2F8F7",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
