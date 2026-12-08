@@ -8,7 +8,7 @@ import { createServer as createViteServer } from 'vite';
 
 dotenv.config();
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 // Demo admin credentials per AppDev specification (overridable via env vars)
@@ -1122,13 +1122,26 @@ async function startServer() {
     const body = req.body as Record<string, unknown>;
     const versionName = String(body.versionName || '').trim();
     const effectiveDate = String(body.effectiveDate || '').trim();
-    const baseDistanceKm = Number(body.baseDistanceKm || 1);
-    const baseRegularFare = Number(body.baseRegularFare || 15);
-    const perKmRegularFare = Number(body.perKmRegularFare || 3);
-    const studentDiscountPercent = Number(body.studentDiscountPercent || 20);
-    const minimumStudentFare = Number(body.minimumStudentFare || 12);
+    const baseDistanceKm = Number(body.baseDistanceKm ?? 1);
+    const baseRegularFare = Number(body.baseRegularFare ?? 15);
+    const perKmRegularFare = Number(body.perKmRegularFare ?? 3);
+    const studentDiscountPercent = Number(body.studentDiscountPercent ?? 20);
+    const minimumStudentFare = Number(body.minimumStudentFare ?? 12);
 
-    if (!versionName || !effectiveDate || baseDistanceKm <= 0 || baseRegularFare <= 0) {
+    if (
+      !versionName ||
+      !effectiveDate ||
+      !Number.isFinite(baseDistanceKm) ||
+      baseDistanceKm <= 0 ||
+      !Number.isFinite(baseRegularFare) ||
+      baseRegularFare <= 0 ||
+      !Number.isFinite(perKmRegularFare) ||
+      perKmRegularFare < 0 ||
+      !Number.isFinite(studentDiscountPercent) ||
+      studentDiscountPercent < 0 ||
+      !Number.isFinite(minimumStudentFare) ||
+      minimumStudentFare < 0
+    ) {
       res.status(400).json({ error: 'Valid fare matrix fields are required.' });
       return;
     }
@@ -1220,6 +1233,10 @@ async function startServer() {
       statusBreakdown: statusRows,
       topReportedRoutes: topRoutes,
     });
+  });
+
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
   });
 
   if (!IS_PROD) {

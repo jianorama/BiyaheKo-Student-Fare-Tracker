@@ -109,7 +109,11 @@ export const RideTrackerView: React.FC<RideTrackerViewProps> = ({
     };
 
     setCompletedTrip(trip);
-    await onSaveTrip(trip);
+    try {
+      await onSaveTrip(trip);
+    } catch {
+      // Trip remains displayed in local summary even if storage save fails
+    }
   };
 
   const handleStartGpsRide = () => {

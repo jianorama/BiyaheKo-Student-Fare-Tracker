@@ -362,24 +362,32 @@ export const StudentRegistrationView: React.FC<StudentRegistrationViewProps> = (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
               <p className="text-xs font-semibold text-slate-600">School ID — Front</p>
-              <div className="aspect-[16/10] w-full rounded-lg overflow-hidden bg-white border border-slate-200">
-                <img
-                  src={student.idFrontImage}
-                  alt="Front of submitted school ID"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain"
-                />
+              <div className="aspect-[16/10] w-full rounded-lg overflow-hidden bg-white border border-slate-200 flex items-center justify-center">
+                {student.idFrontImage && student.idFrontImage !== '__idb__' ? (
+                  <img
+                    src={student.idFrontImage}
+                    alt="Front of submitted school ID"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <span className="text-xs text-teal-700 font-medium">Verified ID on file</span>
+                )}
               </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
               <p className="text-xs font-semibold text-slate-600">School ID — Back</p>
-              <div className="aspect-[16/10] w-full rounded-lg overflow-hidden bg-white border border-slate-200">
-                <img
-                  src={student.idBackImage}
-                  alt="Back of submitted school ID"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain"
-                />
+              <div className="aspect-[16/10] w-full rounded-lg overflow-hidden bg-white border border-slate-200 flex items-center justify-center">
+                {student.idBackImage && student.idBackImage !== '__idb__' ? (
+                  <img
+                    src={student.idBackImage}
+                    alt="Back of submitted school ID"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <span className="text-xs text-teal-700 font-medium">Verified ID on file</span>
+                )}
               </div>
             </div>
           </div>

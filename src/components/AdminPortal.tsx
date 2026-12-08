@@ -45,6 +45,22 @@ function getStoredAdminToken(): string {
   }
 }
 
+function setStoredAdminToken(value: string): void {
+  try {
+    sessionStorage.setItem(ADMIN_TOKEN_KEY, value);
+  } catch {
+    // Ignore storage restriction errors
+  }
+}
+
+function clearStoredAdminToken(): void {
+  try {
+    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+  } catch {
+    // Ignore storage restriction errors
+  }
+}
+
 export const AdminPortal: React.FC = () => {
   const [token, setToken] = useState<string>(() => getStoredAdminToken());
   const [adminEmail, setAdminEmail] = useState('');
@@ -98,7 +114,7 @@ export const AdminPortal: React.FC = () => {
       ]);
 
       if (sRes.status === 401 || rRes.status === 401) {
-        sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+        clearStoredAdminToken();
         setToken('');
         return;
       }
@@ -140,13 +156,15 @@ export const AdminPortal: React.FC = () => {
       })
         .then(async (res) => {
           if (!res.ok) {
-            sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+            clearStoredAdminToken();
             setToken('');
             return;
           }
-          const data = (await res.json()) as { email: string };
-          setAdminEmail(data.email);
-          await loadAdminData();
+          const data = (await res.json().catch(() => ({}))) as { email?: string };
+          if (data.email) {
+            setAdminEmail(data.email);
+            await loadAdminData();
+          }
         })
         .catch(() => undefined);
     }
@@ -162,12 +180,21 @@ export const AdminPortal: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }),
       });
-      const data = (await res.json()) as { token?: string; email?: string; error?: string };
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('application/json')) {
+        setLoginError('Admin server is unavailable on this host.');
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        token?: string;
+        email?: string;
+        error?: string;
+      };
       if (!res.ok || !data.token) {
         setLoginError(data.error || 'Authentication failed.');
         return;
       }
-      sessionStorage.setItem(ADMIN_TOKEN_KEY, data.token);
+      setStoredAdminToken(data.token);
       setToken(data.token);
       setAdminEmail(data.email || loginEmail.trim());
       setLoginPassword('');
@@ -179,7 +206,7 @@ export const AdminPortal: React.FC = () => {
   };
 
   const handleLogout = () => {
-    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    clearStoredAdminToken();
     setToken('');
     setAdminEmail('');
   };
@@ -622,52 +649,64 @@ export const AdminPortal: React.FC = () => {
                     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
                       <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
                         <span>Front of School ID</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setZoomImage({
-                              src: activeStudent.idFrontImage,
-                              title: `${activeStudent.fullName} — Front of School ID`,
-                            })
-                          }
-                          className="text-teal-700 hover:underline"
-                        >
-                          Enlarge
-                        </button>
+                        {activeStudent.idFrontImage && activeStudent.idFrontImage !== '__idb__' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoomImage({
+                                src: activeStudent.idFrontImage,
+                                title: `${activeStudent.fullName} — Front of School ID`,
+                              })
+                            }
+                            className="text-teal-700 hover:underline"
+                          >
+                            Enlarge
+                          </button>
+                        )}
                       </div>
-                      <div className="aspect-[16/10] rounded-lg overflow-hidden bg-white border border-slate-200">
-                        <img
-                          src={activeStudent.idFrontImage}
-                          alt="Student school ID front"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-contain"
-                        />
+                      <div className="aspect-[16/10] rounded-lg overflow-hidden bg-white border border-slate-200 flex items-center justify-center">
+                        {activeStudent.idFrontImage && activeStudent.idFrontImage !== '__idb__' ? (
+                          <img
+                            src={activeStudent.idFrontImage}
+                            alt="Student school ID front"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <span className="text-xs text-slate-500">No front ID image</span>
+                        )}
                       </div>
                     </div>
 
                     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
                       <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
                         <span>Back of School ID</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setZoomImage({
-                              src: activeStudent.idBackImage,
-                              title: `${activeStudent.fullName} — Back of School ID`,
-                            })
-                          }
-                          className="text-teal-700 hover:underline"
-                        >
-                          Enlarge
-                        </button>
+                        {activeStudent.idBackImage && activeStudent.idBackImage !== '__idb__' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoomImage({
+                                src: activeStudent.idBackImage,
+                                title: `${activeStudent.fullName} — Back of School ID`,
+                              })
+                            }
+                            className="text-teal-700 hover:underline"
+                          >
+                            Enlarge
+                          </button>
+                        )}
                       </div>
-                      <div className="aspect-[16/10] rounded-lg overflow-hidden bg-white border border-slate-200">
-                        <img
-                          src={activeStudent.idBackImage}
-                          alt="Student school ID back"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-contain"
-                        />
+                      <div className="aspect-[16/10] rounded-lg overflow-hidden bg-white border border-slate-200 flex items-center justify-center">
+                        {activeStudent.idBackImage && activeStudent.idBackImage !== '__idb__' ? (
+                          <img
+                            src={activeStudent.idBackImage}
+                            alt="Student school ID back"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <span className="text-xs text-slate-500">No back ID image</span>
+                        )}
                       </div>
                     </div>
                   </div>

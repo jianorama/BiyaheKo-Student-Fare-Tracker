@@ -1,10 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Calculator,
-  Download,
   MessagesSquare,
   Navigation,
-  RefreshCw,
   UserCheck,
   WifiOff,
 } from 'lucide-react';
@@ -28,7 +26,7 @@ import {
   syncWithServer,
 } from '../lib/offlineStore';
 import { formatPhp } from '../lib/bulanData';
-import { useOnlineStatus, usePWAInstall } from '../lib/usePWAInstall';
+import { useOnlineStatus } from '../lib/usePWAInstall';
 import type {
   FareRules,
   FreedomWallPost,
@@ -75,28 +73,20 @@ export const StudentApp: React.FC = () => {
   const [freedomWall, setFreedomWall] = useState<FreedomWallPost[]>(() => getLocalFreedomWall());
   const [fareRules, setFareRules] = useState<FareRules>(() => getLocalFareRules());
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(() => getSyncQueue().length);
-  const [isSyncing, setIsSyncing] = useState(false);
   const [wallPrefill, setWallPrefill] = useState<string | null>(null);
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   const isOnline = useOnlineStatus();
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   const runSync = useCallback(async () => {
-    setIsSyncing(true);
-    try {
-      const hydrated = await hydrateLocalStudent();
-      if (hydrated) setStudent(hydrated);
-      const studentId = hydrated?.id || getLocalStudent()?.id || getOrCreateDeviceStudentId();
-      const result = await syncWithServer(studentId);
-      if (result.student) setStudent(result.student);
-      setTrips(result.trips);
-      setFreedomWall(result.freedomWall);
-      setFareRules(result.fareRules);
-      setPendingSyncCount(result.pendingCount);
-    } finally {
-      setIsSyncing(false);
-    }
+    const hydrated = await hydrateLocalStudent();
+    if (hydrated) setStudent(hydrated);
+    const studentId = hydrated?.id || getLocalStudent()?.id || getOrCreateDeviceStudentId();
+    const result = await syncWithServer(studentId);
+    if (result.student) setStudent(result.student);
+    setTrips(result.trips);
+    setFreedomWall(result.freedomWall);
+    setFareRules(result.fareRules);
+    setPendingSyncCount(result.pendingCount);
   }, []);
 
   const refreshFreedomWall = useCallback(async () => {
@@ -261,59 +251,25 @@ export const StudentApp: React.FC = () => {
 
           {/* Zone 3: 1 Primary Action */}
           <div className="flex items-center gap-2 shrink-0">
-            {!isInstalled && isInstallable ? (
-              <button
-                type="button"
-                onClick={() => void install()}
-                className="min-h-[38px] md:min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#115E59] rounded-xl flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Install App
-              </button>
-            ) : !isInstalled && isIOS ? (
-              <button
-                type="button"
-                onClick={() => setShowIOSGuide(true)}
-                className="min-h-[38px] md:min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 rounded-xl whitespace-nowrap shrink-0"
-              >
-                Install App
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setActiveTab('wall')}
-                className="min-h-[38px] md:min-h-[40px] px-4 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#115E59] rounded-xl transition-colors whitespace-nowrap shrink-0"
-              >
-                Freedom Wall
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setActiveTab('wall')}
+              className="min-h-[38px] md:min-h-[40px] px-4 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#115E59] rounded-xl transition-colors whitespace-nowrap shrink-0"
+            >
+              Freedom Wall
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Non-intrusive Offline / Pending Sync Banner (shown ONLY when offline or unsynced items exist) */}
-      {(!isOnline || pendingSyncCount > 0) && (
+      {/* Non-intrusive Offline Banner (shown only when offline) */}
+      {!isOnline && (
         <div className="bg-amber-50 border-b border-amber-200">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
-            <div className="flex items-center gap-2">
-              <WifiOff className="w-4 h-4 text-amber-700 shrink-0" />
-              <span>
-                {!isOnline
-                  ? 'Offline Mode — Ride tracking, fare matrix, and cached Freedom Wall remain accessible.'
-                  : `${pendingSyncCount} offline item(s) ready to synchronize.`}
-              </span>
-            </div>
-            {isOnline && pendingSyncCount > 0 && (
-              <button
-                type="button"
-                onClick={() => void runSync()}
-                disabled={isSyncing}
-                className="px-2.5 py-1 font-semibold bg-amber-200/80 hover:bg-amber-200 rounded-lg flex items-center gap-1 transition-colors"
-              >
-                <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
-                Sync Now
-              </button>
-            )}
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center gap-2 text-xs text-amber-950">
+            <WifiOff className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              Offline Mode — Ride tracking, fare matrix, and cached Freedom Wall remain accessible.
+            </span>
           </div>
         </div>
       )}
@@ -413,25 +369,6 @@ export const StudentApp: React.FC = () => {
         </div>
       </nav>
 
-      {/* iOS Safari Install Guide Modal */}
-      {showIOSGuide && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl space-y-4">
-            <h3 className="text-lg font-bold text-slate-900">Install BiyaheKo on iOS</h3>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              1. Tap the <strong>Share</strong> icon in Safari.<br />
-              2. Scroll down and select <strong>Add to Home Screen</strong> for offline access.
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowIOSGuide(false)}
-              className="w-full min-h-[44px] rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-sm font-semibold transition-colors"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
