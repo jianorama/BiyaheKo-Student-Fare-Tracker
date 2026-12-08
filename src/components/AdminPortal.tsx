@@ -37,8 +37,16 @@ const REPORT_STATUSES: ReportStatus[] = [
   'Rejected due to incomplete or invalid information',
 ];
 
+function getStoredAdminToken(): string {
+  try {
+    return sessionStorage.getItem(ADMIN_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
 export const AdminPortal: React.FC = () => {
-  const [token, setToken] = useState<string>(() => sessionStorage.getItem(ADMIN_TOKEN_KEY) || '');
+  const [token, setToken] = useState<string>(() => getStoredAdminToken());
   const [adminEmail, setAdminEmail] = useState('');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -221,7 +229,11 @@ export const AdminPortal: React.FC = () => {
           }.`
         );
         void loadAdminData();
+      } else {
+        setActionBanner('Unable to update student verification status.');
       }
+    } catch {
+      setActionBanner('Network error while updating verification status.');
     } finally {
       setSavingUpdate(false);
     }
@@ -246,7 +258,11 @@ export const AdminPortal: React.FC = () => {
         setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
         setActionBanner(`Report ${updated.plateNumber} updated to "${updated.status}".`);
         void loadAdminData();
+      } else {
+        setActionBanner('Unable to update report status.');
       }
+    } catch {
+      setActionBanner('Network error while updating report status.');
     } finally {
       setSavingUpdate(false);
     }
@@ -268,7 +284,11 @@ export const AdminPortal: React.FC = () => {
         setFareRules(updated);
         setMatrixForm(updated);
         setActionBanner(`Updated active fare matrix to ${updated.versionName}.`);
+      } else {
+        setActionBanner('Unable to save fare matrix rules.');
       }
+    } catch {
+      setActionBanner('Network error while saving fare matrix rules.');
     } finally {
       setSavingUpdate(false);
     }

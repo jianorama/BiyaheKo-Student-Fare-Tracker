@@ -242,11 +242,16 @@ function enqueueAction(item: SyncQueueItem): void {
   setSyncQueue(current);
 }
 
+function isJsonResponse(res: Response): boolean {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  return ct.includes('application/json');
+}
+
 export async function fetchAndCacheFareRules(): Promise<FareRules> {
   try {
     if (!navigator.onLine) return getLocalFareRules();
     const res = await fetch('/api/fare-rules');
-    if (!res.ok) return getLocalFareRules();
+    if (!res.ok || !isJsonResponse(res)) return getLocalFareRules();
     const rules = (await res.json()) as FareRules;
     saveLocalFareRules(rules);
     return rules;
@@ -304,6 +309,15 @@ export async function registerStudentOfflineFirst(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(optimistic),
     });
+    if (!isJsonResponse(res)) {
+      enqueueAction({
+        id: `student-${optimistic.id}`,
+        type: 'register_student',
+        payload: optimistic,
+        queuedAt: now,
+      });
+      return { student: optimistic, synced: false };
+    }
     if (!res.ok) {
       const errData = (await res.json().catch(() => ({}))) as { error?: string };
       throw new Error(errData.error || 'Failed to register student.');
@@ -350,7 +364,7 @@ export async function saveTripOfflineFirst(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(trip),
     });
-    if (!res.ok) throw new Error('Trip save failed');
+    if (!res.ok || !isJsonResponse(res)) throw new Error('Trip save failed');
     const saved = (await res.json()) as TripRecord;
     const syncedList = [
       { ...saved, pendingSync: false },
@@ -405,6 +419,15 @@ export async function submitReportOfflineFirst(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(optimistic),
     });
+    if (!isJsonResponse(res)) {
+      enqueueAction({
+        id: `report-${optimistic.id}`,
+        type: 'submit_report',
+        payload: optimistic,
+        queuedAt: now,
+      });
+      return { reports: updatedLocal, synced: false };
+    }
     if (!res.ok) {
       const errData = (await res.json().catch(() => ({}))) as { error?: string };
       throw new Error(errData.error || 'Could not submit fare dispute report.');
@@ -438,6 +461,16 @@ export async function lookupVerifiedStudentByNumber(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ studentNumber: studentNumber.trim() }),
   });
+  if (!isJsonResponse(res)) {
+    const local = (await hydrateLocalStudent()) || getLocalStudent();
+    if (
+      local &&
+      local.studentNumber.trim().toLowerCase() === studentNumber.trim().toLowerCase()
+    ) {
+      return local;
+    }
+    throw new Error('Account lookup requires an active server connection.');
+  }
   const data = (await res.json().catch(() => ({}))) as StudentProfile & { error?: string };
   if (!res.ok) {
     throw new Error(data.error || 'No verified account found for that School ID Number.');
@@ -451,7 +484,7 @@ export async function fetchAndCacheFreedomWall(): Promise<FreedomWallPost[]> {
   try {
     if (!navigator.onLine) return getLocalFreedomWall();
     const res = await fetch('/api/freedom-wall');
-    if (!res.ok) return getLocalFreedomWall();
+    if (!res.ok || !isJsonResponse(res)) return getLocalFreedomWall();
     const posts = (await res.json()) as FreedomWallPost[];
     saveLocalFreedomWall(posts);
     return posts;
@@ -510,6 +543,15 @@ export async function createWallPostOfflineFirst(input: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    if (!isJsonResponse(res)) {
+      enqueueAction({
+        id: `wall-post-${optimistic.id}`,
+        type: 'create_wall_post',
+        payload,
+        queuedAt: now,
+      });
+      return { posts: updatedLocal, synced: false };
+    }
     if (!res.ok) {
       const errData = (await res.json().catch(() => ({}))) as { error?: string };
       saveLocalFreedomWall(existing);
@@ -592,6 +634,15 @@ export async function replyWallPostOfflineFirst(input: {
         body: JSON.stringify(payload),
       }
     );
+    if (!isJsonResponse(res)) {
+      enqueueAction({
+        id: `wall-reply-${optimisticReply.id}`,
+        type: 'reply_wall_post',
+        payload,
+        queuedAt: now,
+      });
+      return { posts: updatedLocal, synced: false };
+    }
     if (!res.ok) {
       const errData = (await res.json().catch(() => ({}))) as { error?: string };
       saveLocalFreedomWall(existing);
@@ -630,13 +681,17 @@ export async function deleteWallPostRemote(
   studentId: string
 ): Promise<FreedomWallPost[]> {
   const existing = getLocalFreedomWall();
-  const res = await fetch(
-    `/api/freedom-wall/posts/${encodeURIComponent(postId)}?studentId=${encodeURIComponent(studentId)}`,
-    { method: 'DELETE' }
-  );
-  if (!res.ok) {
-    const errData = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errData.error || 'Could not delete post.');
+  try {
+    const res = await fetch(
+      `/api/freedom-wall/posts/${encodeURIComponent(postId)}?studentId=${encodeURIComponent(studentId)}`,
+      { method: 'DELETE' }
+    );
+    if (!res.ok && isJsonResponse(res)) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not delete post.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
   }
   const next = existing.filter((p) => p.id !== postId);
   saveLocalFreedomWall(next);
@@ -649,13 +704,17 @@ export async function deleteWallReplyRemote(
   studentId: string
 ): Promise<FreedomWallPost[]> {
   const existing = getLocalFreedomWall();
-  const res = await fetch(
-    `/api/freedom-wall/replies/${encodeURIComponent(replyId)}?studentId=${encodeURIComponent(studentId)}`,
-    { method: 'DELETE' }
-  );
-  if (!res.ok) {
-    const errData = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errData.error || 'Could not delete reply.');
+  try {
+    const res = await fetch(
+      `/api/freedom-wall/replies/${encodeURIComponent(replyId)}?studentId=${encodeURIComponent(studentId)}`,
+      { method: 'DELETE' }
+    );
+    if (!res.ok && isJsonResponse(res)) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || 'Could not delete reply.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
   }
   const next = existing.map((p) =>
     p.id === postId ? { ...p, replies: p.replies.filter((r) => r.id !== replyId) } : p
@@ -690,28 +749,28 @@ export async function syncWithServer(studentId: string): Promise<{
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(item.payload),
           });
-          if (!res.ok && res.status >= 500) remaining.push(item);
+          if (!isJsonResponse(res) || (!res.ok && res.status >= 500)) remaining.push(item);
         } else if (item.type === 'save_trip') {
           const res = await fetch('/api/trips', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(item.payload),
           });
-          if (!res.ok && res.status >= 500) remaining.push(item);
+          if (!isJsonResponse(res) || (!res.ok && res.status >= 500)) remaining.push(item);
         } else if (item.type === 'submit_report') {
           const res = await fetch('/api/reports', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(item.payload),
           });
-          if (!res.ok && res.status >= 500) remaining.push(item);
+          if (!isJsonResponse(res) || (!res.ok && res.status >= 500)) remaining.push(item);
         } else if (item.type === 'create_wall_post') {
           const res = await fetch('/api/freedom-wall/posts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(item.payload),
           });
-          if (!res.ok && res.status >= 500) remaining.push(item);
+          if (!isJsonResponse(res) || (!res.ok && res.status >= 500)) remaining.push(item);
         } else if (item.type === 'reply_wall_post') {
           const payload = item.payload as { postId: string };
           const res = await fetch(
@@ -722,7 +781,7 @@ export async function syncWithServer(studentId: string): Promise<{
               body: JSON.stringify(item.payload),
             }
           );
-          if (!res.ok && res.status >= 500) remaining.push(item);
+          if (!isJsonResponse(res) || (!res.ok && res.status >= 500)) remaining.push(item);
         }
       } catch {
         remaining.push(item);
@@ -742,14 +801,14 @@ export async function syncWithServer(studentId: string): Promise<{
   if (navigator.onLine) {
     try {
       const sRes = await fetch(`/api/students/${encodeURIComponent(activeStudentId)}`);
-      if (sRes.ok) {
+      if (sRes.ok && isJsonResponse(sRes)) {
         student = { ...((await sRes.json()) as StudentProfile), pendingSync: false };
         saveLocalStudent(student);
         activeStudentId = student.id;
-      } else if (sRes.status === 404) {
+      } else if (sRes.status === 404 && isJsonResponse(sRes)) {
         // First check if the server still has an active session cookie
         const curRes = await fetch('/api/students/current');
-        if (curRes.ok) {
+        if (curRes.ok && isJsonResponse(curRes)) {
           student = { ...((await curRes.json()) as StudentProfile), pendingSync: false };
           saveLocalStudent(student);
           activeStudentId = student.id;
@@ -760,7 +819,7 @@ export async function syncWithServer(studentId: string): Promise<{
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ studentNumber: student.studentNumber }),
           });
-          if (lookupRes.ok) {
+          if (lookupRes.ok && isJsonResponse(lookupRes)) {
             student = { ...((await lookupRes.json()) as StudentProfile), pendingSync: false };
             saveLocalStudent(student);
             activeStudentId = student.id;
@@ -776,7 +835,7 @@ export async function syncWithServer(studentId: string): Promise<{
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(student),
             });
-            if (restoreRes.ok) {
+            if (restoreRes.ok && isJsonResponse(restoreRes)) {
               student = { ...((await restoreRes.json()) as StudentProfile), pendingSync: false };
               saveLocalStudent(student);
               activeStudentId = student.id;
@@ -790,7 +849,7 @@ export async function syncWithServer(studentId: string): Promise<{
 
     try {
       const tRes = await fetch(`/api/trips?studentId=${encodeURIComponent(activeStudentId)}`);
-      if (tRes.ok) {
+      if (tRes.ok && isJsonResponse(tRes)) {
         const remoteTrips = (await tRes.json()) as TripRecord[];
         const queuedTripIds = new Set(
           remaining.filter((q) => q.type === 'save_trip').map((q) => (q.payload as TripRecord).id)
@@ -811,7 +870,7 @@ export async function syncWithServer(studentId: string): Promise<{
 
     try {
       const rRes = await fetch(`/api/reports?studentId=${encodeURIComponent(activeStudentId)}`);
-      if (rRes.ok) {
+      if (rRes.ok && isJsonResponse(rRes)) {
         const remoteReports = (await rRes.json()) as FareDisputeReport[];
         const queuedReportIds = new Set(
           remaining
@@ -837,7 +896,7 @@ export async function syncWithServer(studentId: string): Promise<{
   if (navigator.onLine) {
     try {
       const wRes = await fetch('/api/freedom-wall');
-      if (wRes.ok) {
+      if (wRes.ok && isJsonResponse(wRes)) {
         const remotePosts = (await wRes.json()) as FreedomWallPost[];
         const queuedPostIds = new Set(
           remaining
