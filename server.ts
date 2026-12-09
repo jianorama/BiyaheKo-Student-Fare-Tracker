@@ -94,6 +94,21 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS drivers (
+    id TEXT PRIMARY KEY,
+    full_name TEXT NOT NULL,
+    plate_number TEXT NOT NULL,
+    toda_name TEXT NOT NULL DEFAULT '',
+    license_number TEXT NOT NULL DEFAULT '',
+    contact_number TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL DEFAULT '',
+    verification_status TEXT NOT NULL DEFAULT 'pending',
+    verification_note TEXT NOT NULL DEFAULT '',
+    consent_accepted INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS freedom_posts (
     id TEXT PRIMARY KEY,
     student_id TEXT NOT NULL,
@@ -128,6 +143,39 @@ try {
   db.exec(`ALTER TABLE students ADD COLUMN contact_number TEXT NOT NULL DEFAULT ''`);
 } catch {
   // Column already exists
+}
+try {
+  db.exec(`ALTER TABLE students ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''`);
+} catch {
+  // Column already exists
+}
+try {
+  db.exec(`ALTER TABLE reports ADD COLUMN driver_reply TEXT NOT NULL DEFAULT ''`);
+} catch {
+  // Column already exists
+}
+try {
+  db.exec(`ALTER TABLE reports ADD COLUMN driver_replied_at TEXT`);
+} catch {
+  // Column already exists
+}
+
+function hashServerPassword(rawPassword: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(rawPassword, salt, 32).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyServerPassword(rawPassword: string, storedHash: string): boolean {
+  if (!storedHash) return true;
+  if (storedHash.startsWith('scrypt$')) {
+    const [, salt, expected] = storedHash.split('$');
+    if (!salt || !expected) return false;
+    const derived = crypto.scryptSync(rawPassword, salt, 32);
+    const expectedBuf = Buffer.from(expected, 'hex');
+    return derived.length === expectedBuf.length && crypto.timingSafeEqual(derived, expectedBuf);
+  }
+  return false;
 }
 
 function makeSvgIdDataUrl(side: 'front' | 'back', name: string, school: string, idNo: string, level: string) {
@@ -180,7 +228,7 @@ function seedInitialData() {
       'bulan-matrix-2026-1',
       'Bulan Tricycle Fare Matrix v2026.1',
       '2026-01-15',
-      1.0,
+      2.0,
       15.0,
       3.0,
       20.0,
@@ -459,6 +507,22 @@ function mapStudentRow(row: Record<string, unknown>) {
   };
 }
 
+function mapDriverRow(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    fullName: String(row.full_name),
+    plateNumber: String(row.plate_number),
+    todaName: String(row.toda_name || ''),
+    licenseNumber: String(row.license_number || ''),
+    contactNumber: String(row.contact_number || ''),
+    verificationStatus: String(row.verification_status),
+    verificationNote: String(row.verification_note || ''),
+    consentAccepted: Boolean(row.consent_accepted),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
 function mapReportRow(row: Record<string, unknown>) {
   return {
     id: String(row.id),
@@ -474,6 +538,8 @@ function mapReportRow(row: Record<string, unknown>) {
     incidentDatetime: String(row.incident_datetime),
     additionalDetails: String(row.additional_details || ''),
     status: String(row.status),
+    driverReply: String(row.driver_reply || ''),
+    driverRepliedAt: row.driver_replied_at ? String(row.driver_replied_at) : null,
     adminResponse: String(row.admin_response || ''),
     respondedAt: row.responded_at ? String(row.responded_at) : null,
     createdAt: String(row.created_at),
@@ -586,33 +652,47 @@ async function startServer() {
     const idFrontImage = String(body.idFrontImage || '');
     const idBackImage = String(body.idBackImage || '');
     const consentAccepted = body.consentAccepted === true;
+    const rawPassword = String(body.password || '');
+    const rawConfirmPassword = String(body.confirmPassword || '');
 
     const existing = db.prepare('SELECT * FROM students WHERE id = ?').get(id) as
       | Record<string, unknown>
       | undefined;
 
-    const resolvedFrontImage =
-      idFrontImage && idFrontImage !== '__idb__'
-        ? idFrontImage
-        : existing
-        ? String(existing.id_front_image || '')
-        : '';
-    const resolvedBackImage =
-      idBackImage && idBackImage !== '__idb__'
-        ? idBackImage
-        : existing
-        ? String(existing.id_back_image || '')
-        : '';
+    if (existing) {
+      res.status(403).json({
+        error: 'Saved student account details cannot be edited after registration.',
+      });
+      return;
+    }
+
+    const duplicate = db
+      .prepare('SELECT id FROM students WHERE LOWER(TRIM(student_number)) = LOWER(?)')
+      .get(studentNumber) as { id: string } | undefined;
+    if (duplicate) {
+      res.status(409).json({
+        error: 'A student account with that School ID Number already exists. Please sign in instead.',
+      });
+      return;
+    }
 
     if (!fullName || !schoolName || !educationLevel || !gradeOrYear || !studentNumber) {
       res.status(400).json({ error: 'Please complete all required student registration fields.' });
       return;
     }
-    if (!resolvedFrontImage) {
+    if (rawPassword && rawConfirmPassword && rawPassword !== rawConfirmPassword) {
+      res.status(400).json({ error: 'Password and confirm password do not match.' });
+      return;
+    }
+    if (!rawPassword || rawPassword.length < 6) {
+      res.status(400).json({ error: 'Please enter a password of at least 6 characters.' });
+      return;
+    }
+    if (!idFrontImage || idFrontImage === '__idb__') {
       res.status(400).json({ error: 'Front of School ID image is required.' });
       return;
     }
-    if (!resolvedBackImage) {
+    if (!idBackImage || idBackImage === '__idb__') {
       res.status(400).json({ error: 'Back of School ID image is required.' });
       return;
     }
@@ -622,59 +702,32 @@ async function startServer() {
     }
 
     const now = new Date().toISOString();
-    const autoNote =
-      existing && String(existing.verification_note || '').trim()
-        ? String(existing.verification_note)
-        : 'Verified automatically upon submission of front and back Bulan school ID.';
+    const passwordHash = hashServerPassword(rawPassword);
 
-    if (existing) {
-      db.prepare(
-        `UPDATE students
-         SET student_number = ?, full_name = ?, email = ?, address = ?, contact_number = ?, school_name = ?, education_level = ?, grade_or_year = ?, track = ?,
-             id_front_image = ?, id_back_image = ?, verification_status = 'verified', verification_note = ?, consent_accepted = 1, updated_at = ?
-         WHERE id = ?`
-      ).run(
-        studentNumber,
-        fullName,
-        email,
-        address,
-        contactNumber,
-        schoolName,
-        educationLevel,
-        gradeOrYear,
-        track,
-        resolvedFrontImage,
-        resolvedBackImage,
-        autoNote,
-        now,
-        id
-      );
-    } else {
-      db.prepare(
-        `INSERT INTO students (id, student_number, full_name, email, address, contact_number, school_name, education_level, grade_or_year, track, id_front_image, id_back_image, verification_status, verification_note, consent_accepted, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'verified', ?, 1, ?, ?)`
-      ).run(
-        id,
-        studentNumber,
-        fullName,
-        email,
-        address,
-        contactNumber,
-        schoolName,
-        educationLevel,
-        gradeOrYear,
-        track,
-        resolvedFrontImage,
-        resolvedBackImage,
-        autoNote,
-        now,
-        now
-      );
-    }
+    db.prepare(
+      `INSERT INTO students (id, student_number, full_name, email, address, contact_number, school_name, education_level, grade_or_year, track, id_front_image, id_back_image, password_hash, verification_status, verification_note, consent_accepted, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', 1, ?, ?)`
+    ).run(
+      id,
+      studentNumber,
+      fullName,
+      email,
+      address,
+      contactNumber,
+      schoolName,
+      educationLevel,
+      gradeOrYear,
+      track,
+      idFrontImage,
+      idBackImage,
+      passwordHash,
+      now,
+      now
+    );
 
-    const updated = db.prepare('SELECT * FROM students WHERE id = ?').get(id) as Record<string, unknown>;
+    const created = db.prepare('SELECT * FROM students WHERE id = ?').get(id) as Record<string, unknown>;
     setStudentCookie(req, res, id);
-    res.status(201).json(mapStudentRow(updated));
+    res.status(201).json(mapStudentRow(created));
   });
 
   app.get('/api/students/current', (req, res) => {
@@ -694,9 +747,30 @@ async function startServer() {
     res.json(mapStudentRow(row));
   });
 
+  app.post('/api/students/login', (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const studentNumber = String(body.studentNumber || '').trim();
+    const password = String(body.password || '');
+    if (!studentNumber || !password) {
+      res.status(400).json({ error: 'Please enter your School ID Number and password.' });
+      return;
+    }
+    const row = db
+      .prepare('SELECT * FROM students WHERE LOWER(TRIM(student_number)) = LOWER(?) ORDER BY updated_at DESC LIMIT 1')
+      .get(studentNumber) as Record<string, unknown> | undefined;
+    if (!row || !verifyServerPassword(password, String(row.password_hash || ''))) {
+      res.status(401).json({ error: 'Invalid School ID Number or password.' });
+      return;
+    }
+    const mapped = mapStudentRow(row);
+    setStudentCookie(req, res, mapped.id);
+    res.json(mapped);
+  });
+
   app.post('/api/students/lookup', (req, res) => {
     const body = req.body as Record<string, unknown>;
     const studentNumber = String(body.studentNumber || '').trim();
+    const password = String(body.password || '');
     if (!studentNumber) {
       res.status(400).json({ error: 'Please enter your School ID Number.' });
       return;
@@ -706,6 +780,11 @@ async function startServer() {
       .get(studentNumber) as Record<string, unknown> | undefined;
     if (!row) {
       res.status(404).json({ error: 'No existing account found with that School ID Number.' });
+      return;
+    }
+    const storedHash = String(row.password_hash || '');
+    if (storedHash && (!password || !verifyServerPassword(password, storedHash))) {
+      res.status(401).json({ error: 'Please enter the matching password for this School ID Number.' });
       return;
     }
     const mapped = mapStudentRow(row);
@@ -730,6 +809,155 @@ async function startServer() {
     res.json(mapStudentRow(row));
   });
 
+  // Driver Registration, Login & Plate-Scoped Reports
+  app.post('/api/drivers', (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const id = String(body.id || `drv-${crypto.randomUUID()}`);
+    const fullName = String(body.fullName || '').trim();
+    const plateNumber = String(body.plateNumber || '').trim().toUpperCase();
+    const todaName = String(body.todaName || '').trim();
+    const licenseNumber = String(body.licenseNumber || '').trim();
+    const contactNumber = String(body.contactNumber || '').trim();
+    const rawPassword = String(body.password || '');
+    const rawConfirmPassword = String(body.confirmPassword || '');
+    const consentAccepted = body.consentAccepted === true;
+
+    if (!fullName || !plateNumber) {
+      res.status(400).json({ error: 'Driver full name and tricycle plate number are required.' });
+      return;
+    }
+    if (rawPassword && rawConfirmPassword && rawPassword !== rawConfirmPassword) {
+      res.status(400).json({ error: 'Password and confirm password do not match.' });
+      return;
+    }
+    if (!rawPassword || rawPassword.length < 6) {
+      res.status(400).json({ error: 'Please enter a password of at least 6 characters.' });
+      return;
+    }
+    if (!consentAccepted) {
+      res.status(400).json({ error: 'Data privacy consent is required to register as a driver.' });
+      return;
+    }
+
+    const duplicate = db
+      .prepare('SELECT id FROM drivers WHERE UPPER(TRIM(plate_number)) = UPPER(?)')
+      .get(plateNumber) as { id: string } | undefined;
+    if (duplicate) {
+      res.status(409).json({
+        error: 'A driver account with that plate number is already registered. Please sign in.',
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const passwordHash = hashServerPassword(rawPassword);
+
+    db.prepare(
+      `INSERT INTO drivers (id, full_name, plate_number, toda_name, license_number, contact_number, password_hash, verification_status, verification_note, consent_accepted, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', '', 1, ?, ?)`
+    ).run(
+      id,
+      fullName,
+      plateNumber,
+      todaName,
+      licenseNumber,
+      contactNumber,
+      passwordHash,
+      now,
+      now
+    );
+
+    const created = db.prepare('SELECT * FROM drivers WHERE id = ?').get(id) as Record<string, unknown>;
+    res.status(201).json(mapDriverRow(created));
+  });
+
+  app.post('/api/drivers/login', (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const plateNumber = String(body.plateNumber || '').trim().toUpperCase();
+    const password = String(body.password || '');
+    if (!plateNumber || !password) {
+      res.status(400).json({ error: 'Please enter your plate number and password.' });
+      return;
+    }
+    const row = db
+      .prepare('SELECT * FROM drivers WHERE UPPER(TRIM(plate_number)) = UPPER(?) ORDER BY updated_at DESC LIMIT 1')
+      .get(plateNumber) as Record<string, unknown> | undefined;
+    if (!row || !verifyServerPassword(password, String(row.password_hash || ''))) {
+      res.status(401).json({ error: 'Invalid tricycle plate number or password.' });
+      return;
+    }
+    res.json(mapDriverRow(row));
+  });
+
+  app.get('/api/drivers/:id', (req, res) => {
+    const row = db.prepare('SELECT * FROM drivers WHERE id = ?').get(req.params.id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Driver account not found.' });
+      return;
+    }
+    res.json(mapDriverRow(row));
+  });
+
+  app.get('/api/drivers/:id/reports', (req, res) => {
+    const driver = db.prepare('SELECT * FROM drivers WHERE id = ?').get(req.params.id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!driver) {
+      res.status(404).json({ error: 'Driver account not found.' });
+      return;
+    }
+    if (String(driver.verification_status) !== 'verified') {
+      res.json([]);
+      return;
+    }
+    const plate = String(driver.plate_number).trim().toUpperCase();
+    const rows = db
+      .prepare('SELECT * FROM reports WHERE UPPER(TRIM(plate_number)) = ? ORDER BY created_at DESC LIMIT 100')
+      .all(plate) as Record<string, unknown>[];
+    res.json(rows.map(mapReportRow));
+  });
+
+  app.post('/api/drivers/reports/:reportId/reply', (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const driverId = String(body.driverId || '').trim();
+    const driverReply = String(body.driverReply || '').trim();
+    if (!driverId || !driverReply) {
+      res.status(400).json({ error: 'Driver reply text is required.' });
+      return;
+    }
+    const driver = db.prepare('SELECT * FROM drivers WHERE id = ?').get(driverId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!driver || String(driver.verification_status) !== 'verified') {
+      res.status(403).json({ error: 'Your driver account must be approved before replying to reports.' });
+      return;
+    }
+    const report = db.prepare('SELECT * FROM reports WHERE id = ?').get(req.params.reportId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!report) {
+      res.status(404).json({ error: 'Report not found.' });
+      return;
+    }
+    if (String(report.plate_number).trim().toUpperCase() !== String(driver.plate_number).trim().toUpperCase()) {
+      res.status(403).json({ error: 'You can only reply to reports concerning your own plate number.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE reports SET driver_reply = ?, driver_replied_at = ?, updated_at = ? WHERE id = ?`
+    ).run(driverReply, now, now, req.params.reportId);
+
+    const updated = db.prepare('SELECT * FROM reports WHERE id = ?').get(req.params.reportId) as Record<
+      string,
+      unknown
+    >;
+    res.json(mapReportRow(updated));
+  });
+
   app.get('/api/trips', (req, res) => {
     const studentId = String(req.query.studentId || '').trim();
     if (!studentId) {
@@ -745,7 +973,17 @@ async function startServer() {
   app.post('/api/trips', (req, res) => {
     const body = req.body as Record<string, unknown>;
     const id = String(body.id || `trip-${crypto.randomUUID()}`);
-    const studentId = String(body.studentId || 'guest-student');
+    const studentId = String(body.studentId || '').trim();
+    const studentRow = db.prepare('SELECT verification_status FROM students WHERE id = ?').get(studentId) as
+      | { verification_status: string }
+      | undefined;
+    if (!studentRow || studentRow.verification_status !== 'verified') {
+      res.status(403).json({
+        error: 'Only approved students can track and save tricycle trips.',
+      });
+      return;
+    }
+
     const originLabel = String(body.originLabel || 'Bulan Origin').trim();
     const destinationLabel = String(body.destinationLabel || 'Bulan Destination').trim();
     const distanceKm = Number(body.distanceKm || 0);
@@ -781,6 +1019,23 @@ async function startServer() {
     res.status(201).json(mapTripRow(saved));
   });
 
+  app.delete('/api/trips/:id', (req, res) => {
+    const studentId = String(req.query.studentId || '').trim();
+    const trip = db.prepare('SELECT * FROM trips WHERE id = ?').get(req.params.id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!trip) {
+      res.status(404).json({ error: 'Trip record not found.' });
+      return;
+    }
+    if (!studentId || String(trip.student_id) !== studentId) {
+      res.status(403).json({ error: 'You can only delete your own trip records.' });
+      return;
+    }
+    db.prepare('DELETE FROM trips WHERE id = ?').run(req.params.id);
+    res.json({ ok: true });
+  });
+
   app.get('/api/reports', (req, res) => {
     const studentId = String(req.query.studentId || '').trim();
     if (!studentId) {
@@ -796,8 +1051,18 @@ async function startServer() {
   app.post('/api/reports', (req, res) => {
     const body = req.body as Record<string, unknown>;
     const id = String(body.id || `rep-${crypto.randomUUID()}`);
-    const studentId = String(body.studentId || 'guest-student');
-    const studentName = String(body.studentName || 'Unverified Student').trim();
+    const studentId = String(body.studentId || '').trim();
+    const studentRow = db.prepare('SELECT verification_status FROM students WHERE id = ?').get(studentId) as
+      | { verification_status: string }
+      | undefined;
+    if (!studentRow || studentRow.verification_status !== 'verified') {
+      res.status(403).json({
+        error: 'Only approved students can submit fare dispute reports.',
+      });
+      return;
+    }
+
+    const studentName = String(body.studentName || 'Student').trim();
     const studentSchool = String(body.studentSchool || 'Bulan Student').trim();
     const plateNumber = String(body.plateNumber || '').trim().toUpperCase();
     const routeDescription = String(body.routeDescription || '').trim();
@@ -820,8 +1085,8 @@ async function startServer() {
 
     if (!existing) {
       db.prepare(
-        `INSERT INTO reports (id, student_id, student_name, student_school, plate_number, route_description, distance_km, amount_charged, expected_student_fare, fare_matrix_version, incident_datetime, additional_details, status, admin_response, responded_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Submitted', '', NULL, ?, ?)`
+        `INSERT INTO reports (id, student_id, student_name, student_school, plate_number, route_description, distance_km, amount_charged, expected_student_fare, fare_matrix_version, incident_datetime, additional_details, status, driver_reply, driver_replied_at, admin_response, responded_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Submitted', '', NULL, '', NULL, ?, ?)`
       ).run(
         id,
         studentId,
@@ -842,6 +1107,27 @@ async function startServer() {
 
     const saved = db.prepare('SELECT * FROM reports WHERE id = ?').get(id) as Record<string, unknown>;
     res.status(201).json(mapReportRow(saved));
+  });
+
+  app.delete('/api/reports/:id', (req, res) => {
+    const studentId = String(req.query.studentId || '').trim();
+    const report = db.prepare('SELECT * FROM reports WHERE id = ?').get(req.params.id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!report) {
+      res.status(404).json({ error: 'Report not found.' });
+      return;
+    }
+    if (!studentId || String(report.student_id) !== studentId) {
+      res.status(403).json({ error: 'You can only delete your own reports.' });
+      return;
+    }
+    if (String(report.status) !== 'Submitted') {
+      res.status(400).json({ error: 'Only unhandled reports (status: Submitted) can be deleted.' });
+      return;
+    }
+    db.prepare('DELETE FROM reports WHERE id = ?').run(req.params.id);
+    res.json({ ok: true });
   });
 
   // Public Freedom Wall API (readable by everyone; posting & replying available to account holders)
@@ -895,10 +1181,27 @@ async function startServer() {
     const studentRow = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId) as
       | Record<string, unknown>
       | undefined;
-    if (!studentRow) {
-      res.status(403).json({ error: 'Only registered student accounts can post on the Freedom Wall.' });
+    const driverRow = !studentRow
+      ? (db.prepare('SELECT * FROM drivers WHERE id = ?').get(studentId) as
+          | Record<string, unknown>
+          | undefined)
+      : undefined;
+    if (!studentRow && !driverRow) {
+      res.status(403).json({ error: 'Only registered accounts can post on the Freedom Wall.' });
       return;
     }
+
+    const authorName = studentRow ? String(studentRow.full_name) : String(driverRow!.full_name);
+    const authorSchool = studentRow
+      ? String(studentRow.school_name)
+      : `Tricycle Driver${driverRow!.toda_name ? ` · ${String(driverRow!.toda_name)}` : ` · ${String(driverRow!.plate_number)}`}`;
+    const authorVerified = studentRow
+      ? String(studentRow.verification_status) === 'verified'
+        ? 1
+        : 0
+      : String(driverRow!.verification_status) === 'verified'
+      ? 1
+      : 0;
 
     const now = String(body.createdAt || new Date().toISOString());
     const existing = db.prepare('SELECT id FROM freedom_posts WHERE id = ?').get(id);
@@ -909,9 +1212,9 @@ async function startServer() {
       ).run(
         id,
         studentId,
-        String(studentRow.full_name),
-        String(studentRow.school_name),
-        String(studentRow.verification_status) === 'verified' ? 1 : 0,
+        authorName,
+        authorSchool,
+        authorVerified,
         topic,
         content,
         isAnonymous,
@@ -974,10 +1277,27 @@ async function startServer() {
     const studentRow = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId) as
       | Record<string, unknown>
       | undefined;
-    if (!studentRow) {
-      res.status(403).json({ error: 'Only registered student accounts can reply on the Freedom Wall.' });
+    const driverRow = !studentRow
+      ? (db.prepare('SELECT * FROM drivers WHERE id = ?').get(studentId) as
+          | Record<string, unknown>
+          | undefined)
+      : undefined;
+    if (!studentRow && !driverRow) {
+      res.status(403).json({ error: 'Only registered accounts can reply on the Freedom Wall.' });
       return;
     }
+
+    const authorName = studentRow ? String(studentRow.full_name) : String(driverRow!.full_name);
+    const authorSchool = studentRow
+      ? String(studentRow.school_name)
+      : `Tricycle Driver${driverRow!.toda_name ? ` · ${String(driverRow!.toda_name)}` : ` · ${String(driverRow!.plate_number)}`}`;
+    const authorVerified = studentRow
+      ? String(studentRow.verification_status) === 'verified'
+        ? 1
+        : 0
+      : String(driverRow!.verification_status) === 'verified'
+      ? 1
+      : 0;
 
     const now = String(body.createdAt || new Date().toISOString());
     const existing = db.prepare('SELECT id FROM freedom_replies WHERE id = ?').get(id);
@@ -989,9 +1309,9 @@ async function startServer() {
         id,
         postId,
         studentId,
-        String(studentRow.full_name),
-        String(studentRow.school_name),
-        String(studentRow.verification_status) === 'verified' ? 1 : 0,
+        authorName,
+        authorSchool,
+        authorVerified,
         content,
         isAnonymous,
         now
@@ -1079,6 +1399,41 @@ async function startServer() {
       unknown
     >;
     res.json(mapStudentRow(updated));
+  });
+
+  app.get('/api/admin/drivers', requireAdmin, (_req, res) => {
+    const rows = db.prepare('SELECT * FROM drivers ORDER BY updated_at DESC LIMIT 200').all() as Record<
+      string,
+      unknown
+    >[];
+    res.json(rows.map(mapDriverRow));
+  });
+
+  app.patch('/api/admin/drivers/:id', requireAdmin, (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const status = String(body.verificationStatus || '');
+    const note = String(body.verificationNote || '').trim();
+    if (!['pending', 'verified', 'rejected'].includes(status)) {
+      res.status(400).json({ error: 'Invalid verification status.' });
+      return;
+    }
+    const existing = db.prepare('SELECT * FROM drivers WHERE id = ?').get(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Driver registration not found.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    db.prepare('UPDATE drivers SET verification_status = ?, verification_note = ?, updated_at = ? WHERE id = ?').run(
+      status,
+      note,
+      now,
+      req.params.id
+    );
+    const updated = db.prepare('SELECT * FROM drivers WHERE id = ?').get(req.params.id) as Record<
+      string,
+      unknown
+    >;
+    res.json(mapDriverRow(updated));
   });
 
   app.get('/api/admin/reports', requireAdmin, (_req, res) => {
@@ -1193,6 +1548,13 @@ async function startServer() {
     const pendingStudents = (
       db.prepare("SELECT COUNT(*) as c FROM students WHERE verification_status = 'pending'").get() as { c: number }
     ).c;
+    const totalDrivers = (db.prepare('SELECT COUNT(*) as c FROM drivers').get() as { c: number }).c;
+    const verifiedDrivers = (
+      db.prepare("SELECT COUNT(*) as c FROM drivers WHERE verification_status = 'verified'").get() as { c: number }
+    ).c;
+    const pendingDrivers = (
+      db.prepare("SELECT COUNT(*) as c FROM drivers WHERE verification_status = 'pending'").get() as { c: number }
+    ).c;
     const reports = db.prepare('SELECT * FROM reports').all() as Record<string, unknown>[];
     const totalReports = reports.length;
     const averageOvercharge =
@@ -1229,6 +1591,9 @@ async function startServer() {
       totalStudents,
       verifiedStudents,
       pendingStudents,
+      totalDrivers,
+      verifiedDrivers,
+      pendingDrivers,
       averageOvercharge,
       statusBreakdown: statusRows,
       topReportedRoutes: topRoutes,

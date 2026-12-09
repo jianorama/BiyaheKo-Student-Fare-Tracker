@@ -1,0 +1,342 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized system administrator identity record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "FareRules": {
+      "title": "FareRules",
+      "description": "Active municipal tricycle fare calculation parameters for Bulan, Sorsogon.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "versionName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "effectiveDate": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "baseDistanceKm": { "type": "number" },
+        "baseRegularFare": { "type": "number" },
+        "perKmRegularFare": { "type": "number" },
+        "studentDiscountPercent": { "type": "number" },
+        "minimumStudentFare": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "versionName",
+        "effectiveDate",
+        "baseDistanceKm",
+        "baseRegularFare",
+        "perKmRegularFare",
+        "studentDiscountPercent",
+        "minimumStudentFare",
+        "updatedAt"
+      ]
+    },
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Student commuter registration and admin approval status (non-PII core fields).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "schoolName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "educationLevel": { "type": "string", "enum": ["High School", "College"] },
+        "gradeOrYear": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "track": { "type": "string", "maxLength": 120 },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "rejected"] },
+        "verificationNote": { "type": "string", "maxLength": 500 },
+        "consentAccepted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "studentNumber",
+        "fullName",
+        "schoolName",
+        "educationLevel",
+        "gradeOrYear",
+        "verificationStatus",
+        "consentAccepted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentPrivatePII": {
+      "title": "StudentPrivatePII",
+      "description": "Isolated student PII and school ID card images accessible only to owner and admin.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 240 },
+        "contactNumber": { "type": "string", "maxLength": 40 },
+        "idFrontImage": { "type": "string", "minLength": 1, "maxLength": 400000 },
+        "idBackImage": { "type": "string", "minLength": 1, "maxLength": 400000 },
+        "passwordHash": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "idFrontImage", "idBackImage", "passwordHash", "updatedAt"]
+    },
+    "DriverProfile": {
+      "title": "DriverProfile",
+      "description": "Tricycle driver registration and admin verification status (non-PII core fields).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "plateNumber": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "todaName": { "type": "string", "maxLength": 120 },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "rejected"] },
+        "verificationNote": { "type": "string", "maxLength": 500 },
+        "consentAccepted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "fullName",
+        "plateNumber",
+        "verificationStatus",
+        "consentAccepted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DriverPrivatePII": {
+      "title": "DriverPrivatePII",
+      "description": "Isolated driver PII and password hash accessible only to owner and admin.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "licenseNumber": { "type": "string", "maxLength": 64 },
+        "contactNumber": { "type": "string", "maxLength": 40 },
+        "passwordHash": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "passwordHash", "updatedAt"]
+    },
+    "DriverPlateIndex": {
+      "title": "DriverPlateIndex",
+      "description": "Mapping of sanitized plate number to driver ownerUid for targeted report authorization.",
+      "type": "object",
+      "properties": {
+        "plateKey": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "plateNumber": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "driverId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "rejected"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["plateKey", "plateNumber", "driverId", "ownerUid", "verificationStatus", "updatedAt"]
+    },
+    "TripRecord": {
+      "title": "TripRecord",
+      "description": "Student tricycle ride distance and computed regular/student fare record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "originLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "destinationLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "distanceKm": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "regularFare": { "type": "number" },
+        "studentFare": { "type": "number" },
+        "fareMatrixVersion": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "fareMatrixEffectiveDate": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "isSimulated": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "studentId",
+        "originLabel",
+        "destinationLabel",
+        "distanceKm",
+        "durationSec",
+        "regularFare",
+        "studentFare",
+        "fareMatrixVersion",
+        "fareMatrixEffectiveDate",
+        "isSimulated",
+        "createdAt"
+      ]
+    },
+    "FareDisputeReport": {
+      "title": "FareDisputeReport",
+      "description": "Student-submitted tricycle fare dispute report with driver reply and admin response.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentSchool": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "plateNumber": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "plateKey": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "routeDescription": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "distanceKm": { "type": "number" },
+        "amountCharged": { "type": "number" },
+        "expectedStudentFare": { "type": "number" },
+        "fareMatrixVersion": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "incidentDatetime": { "type": "string", "minLength": 4, "maxLength": 48 },
+        "additionalDetails": { "type": "string", "maxLength": 1000 },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Submitted",
+            "Under review",
+            "Responded",
+            "Resolved",
+            "Rejected due to incomplete or invalid information"
+          ]
+        },
+        "driverReply": { "type": "string", "maxLength": 1000 },
+        "driverRepliedAt": { "type": "string", "maxLength": 64 },
+        "adminResponse": { "type": "string", "maxLength": 1000 },
+        "respondedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "studentId",
+        "studentName",
+        "studentSchool",
+        "plateNumber",
+        "plateKey",
+        "routeDescription",
+        "distanceKm",
+        "amountCharged",
+        "expectedStudentFare",
+        "fareMatrixVersion",
+        "incidentDatetime",
+        "additionalDetails",
+        "status",
+        "driverReply",
+        "adminResponse",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FreedomWallPost": {
+      "title": "FreedomWallPost",
+      "description": "Public Freedom Wall community post authored by an authenticated Bulan user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorSchool": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "authorVerified": { "type": "boolean" },
+        "topic": { "type": "string", "enum": ["General", "Commute Tips", "Fare Check", "Shoutout"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "isAnonymous": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "studentId",
+        "authorName",
+        "authorSchool",
+        "authorVerified",
+        "topic",
+        "content",
+        "isAnonymous",
+        "createdAt"
+      ]
+    },
+    "FreedomWallReply": {
+      "title": "FreedomWallReply",
+      "description": "Reply belonging to a Freedom Wall post subcollection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorSchool": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "authorVerified": { "type": "boolean" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "isAnonymous": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "postId",
+        "ownerUid",
+        "studentId",
+        "authorName",
+        "authorSchool",
+        "authorVerified",
+        "content",
+        "isAnonymous",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin authorization registry."
+    },
+    "/fareRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/FareRules" },
+      "description": "Active municipal fare calculation parameters."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Student verification metadata."
+    },
+    "/students/{studentId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/StudentPrivatePII" },
+      "description": "Isolated student PII, School ID images, and hashed credentials."
+    },
+    "/drivers/{driverId}": {
+      "schema": { "$ref": "#/entities/DriverProfile" },
+      "description": "Driver verification metadata."
+    },
+    "/drivers/{driverId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/DriverPrivatePII" },
+      "description": "Isolated driver PII, license number, and hashed credentials."
+    },
+    "/driverPlates/{plateKey}": {
+      "schema": { "$ref": "#/entities/DriverPlateIndex" },
+      "description": "Plate-to-driver UID authorization index."
+    },
+    "/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/TripRecord" },
+      "description": "Recorded student tricycle rides and fares."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/FareDisputeReport" },
+      "description": "Fare dispute reports, driver replies, and admin responses."
+    },
+    "/freedomPosts/{postId}": {
+      "schema": { "$ref": "#/entities/FreedomWallPost" },
+      "description": "Public Freedom Wall posts."
+    },
+    "/freedomPosts/{postId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/FreedomWallReply" },
+      "description": "Replies subcollection for Freedom Wall posts."
+    }
+  }
+}

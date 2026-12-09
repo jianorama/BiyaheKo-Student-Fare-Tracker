@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Cloud,
   CornerDownRight,
   Lock,
   MessageSquare,
@@ -10,10 +11,17 @@ import {
   Trash2,
   UserPlus,
 } from 'lucide-react';
-import type { FreedomWallPost, FreedomWallTopic, StudentProfile } from '../types';
+import { isCloudSyncReady } from '../lib/cloudStore';
+import { signInWithGoogle } from '../lib/firebase';
+import type {
+  DriverProfile,
+  FreedomWallPost,
+  FreedomWallTopic,
+  StudentProfile,
+} from '../types';
 
 interface FreedomWallViewProps {
-  student: StudentProfile | null;
+  student: StudentProfile | DriverProfile | null;
   posts: FreedomWallPost[];
   prefillMessage?: string | null;
   onClearPrefill?: () => void;
@@ -43,11 +51,16 @@ const TOPICS: Array<'All' | FreedomWallTopic> = [
 const COMPOSER_TOPICS: FreedomWallTopic[] = ['General', 'Commute Tips', 'Fare Check', 'Shoutout'];
 
 function getInitials(name: string, isAnonymous: boolean): string {
-  if (isAnonymous) return 'BS';
+  if (isAnonymous) return 'BC';
   const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'ST';
+  if (parts.length === 0) return 'BC';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function getAccountSubtitle(account: StudentProfile | DriverProfile): string {
+  if ('schoolName' in account) return account.schoolName;
+  return `Tricycle Driver${account.todaName ? ` · ${account.todaName}` : ` · ${account.plateNumber}`}`;
 }
 
 function formatRelativeTime(isoDate: string): string {
@@ -79,12 +92,12 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [cloudReady, setCloudReady] = useState(() => isCloudSyncReady());
   const [topicFilter, setTopicFilter] = useState<'All' | FreedomWallTopic>('All');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null
   );
 
-  // Per-post reply drafts
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [replyAnonymous, setReplyAnonymous] = useState<Record<string, boolean>>({});
   const [sendingReplyFor, setSendingReplyFor] = useState<string | null>(null);
@@ -98,7 +111,6 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
     }
   }, [prefillMessage, onClearPrefill]);
 
-  // Periodically refresh public wall when viewing online
   useEffect(() => {
     const interval = window.setInterval(() => {
       if (navigator.onLine) {
@@ -113,13 +125,31 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
     return posts.filter((p) => p.topic === topicFilter);
   }, [posts, topicFilter]);
 
+  const handleConnectGoogleOnline = async () => {
+    setFeedback(null);
+    try {
+      await signInWithGoogle();
+      setCloudReady(true);
+      await onRefreshWall();
+      setFeedback({
+        type: 'success',
+        message: 'Connected live online Freedom Wall sync via Google.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Google sign-in was cancelled.',
+      });
+    }
+  };
+
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
     if (!student) {
       setFeedback({
         type: 'error',
-        message: 'Please create or sign in to a student account to post on the Freedom Wall.',
+        message: 'Please create or sign in to an account to post on the Freedom Wall.',
       });
       return;
     }
@@ -139,8 +169,8 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
       setFeedback({
         type: 'success',
         message: res.synced
-          ? 'Your thought is now live on the public Freedom Wall!'
-          : 'Saved offline — your post will appear publicly as soon as you are back online.',
+          ? 'Your post is now live on the online Freedom Wall!'
+          : 'Saved offline — your post will sync publicly as soon as online.',
       });
     } catch (err) {
       setFeedback({
@@ -221,16 +251,15 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left Column: Share Thoughts Composer (Publicly Visible, Account Required to Post) */}
       <section className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm">
         <div className="relative bg-gradient-to-b from-[#0E7490] via-[#0F766E] to-[#115E59] pt-6 pb-9 px-5 sm:px-6 text-white">
           <div className="flex items-center gap-2.5">
             <Sparkles className="w-5 h-5 text-teal-200 shrink-0" />
-            <h1 className="text-xl font-bold tracking-tight">Student Freedom Wall</h1>
+            <h1 className="text-xl font-bold tracking-tight">Community Freedom Wall</h1>
           </div>
           <p className="text-xs sm:text-sm text-teal-100 mt-1">
-            Public community board for Bulan students. Share your thoughts, commute tips, and reply
-            to everyone.
+            Online public board for Bulan commuters &amp; drivers. Share tips, fare checks, and
+            reply across devices.
           </p>
           <svg
             viewBox="0 0 400 24"
@@ -243,6 +272,23 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
         </div>
 
         <div className="p-5 sm:p-6 pt-3 space-y-4">
+          {!cloudReady && navigator.onLine && (
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="text-xs text-slate-700">
+                <span className="font-semibold text-slate-900">Sync online across devices:</span>{' '}
+                connect Google to view &amp; post live updates anywhere.
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleConnectGoogleOnline()}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white border border-teal-300 text-teal-900 hover:bg-teal-50 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+              >
+                <Cloud className="w-3.5 h-3.5 text-teal-700" />
+                Connect Google
+              </button>
+            </div>
+          )}
+
           {!student ? (
             <div className="rounded-2xl bg-teal-50/70 border border-teal-200 p-5 space-y-3 text-center">
               <div className="w-11 h-11 mx-auto rounded-full bg-gradient-to-br from-[#0D9488] to-[#14B8A6] text-white flex items-center justify-center shadow-sm">
@@ -253,8 +299,7 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
                   Have an account? Join the conversation
                 </h2>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Everyone can read the public Freedom Wall. Register or sign in to your student
-                  account to share posts and reply to others.
+                  Register or sign in to share posts and reply on the Freedom Wall.
                 </p>
               </div>
               <button
@@ -263,12 +308,11 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
                 className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
               >
                 <UserPlus className="w-4 h-4" />
-                Go to My Account
+                Go to Account
               </button>
             </div>
           ) : (
             <form onSubmit={handlePublish} className="space-y-4">
-              {/* Active Posting Identity */}
               <div className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-teal-50/60 border border-teal-200/80">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#0E7490] to-[#0F766E] text-white flex items-center justify-center text-xs font-bold shrink-0">
@@ -276,9 +320,11 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-slate-900 truncate">
-                      {isAnonymous ? 'Bulan Student (Anonymous)' : student.fullName}
+                      {isAnonymous ? 'Bulan Commuter (Anonymous)' : student.fullName}
                     </p>
-                    <p className="text-[11px] text-slate-600 truncate">{student.schoolName}</p>
+                    <p className="text-[11px] text-slate-600 truncate">
+                      {getAccountSubtitle(student)}
+                    </p>
                   </div>
                 </div>
                 {student.verificationStatus === 'verified' && (
@@ -349,7 +395,7 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
                   onChange={(e) => setIsAnonymous(e.target.checked)}
                   className="w-4 h-4 accent-teal-700 rounded"
                 />
-                <span>Post anonymously (hides your name, shows your school)</span>
+                <span>Post anonymously (hides your name, shows school/TODA)</span>
               </label>
 
               <button
@@ -365,14 +411,12 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
         </div>
       </section>
 
-      {/* Right Column: Public Freedom Wall Feed (Available to Everyone) */}
       <section className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-xl font-bold text-slate-900">Public Freedom Wall</h2>
             <p className="text-sm text-slate-600 mt-0.5">
-              Open to everyone · {posts.length} public{' '}
-              {posts.length === 1 ? 'post' : 'posts'}
+              Open community feed · {posts.length} public {posts.length === 1 ? 'post' : 'posts'}
             </p>
           </div>
           <button
@@ -386,7 +430,6 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
           </button>
         </div>
 
-        {/* Topic Filter Tabs */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
           {TOPICS.map((t) => (
             <button
@@ -409,7 +452,7 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
             <MessageSquare className="w-7 h-7 text-slate-400 mx-auto" />
             <p className="text-sm font-medium text-slate-700">No thoughts posted in this topic yet</p>
             <p className="text-xs text-slate-500">
-              Be the first Bulan student to share a message on the public Freedom Wall.
+              Be the first to share a commute message on the Freedom Wall.
             </p>
           </div>
         ) : (
@@ -419,7 +462,6 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
               const draft = replyDrafts[post.id] || '';
               return (
                 <article key={post.id} className="py-5 first:pt-4 last:pb-0 space-y-3.5">
-                  {/* Post Author Header */}
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
                       <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#0E7490] to-[#0F766E] text-white flex items-center justify-center text-xs font-bold shrink-0">
@@ -433,7 +475,7 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
                           {post.authorVerified && (
                             <CheckCircle2
                               className="w-3.5 h-3.5 text-teal-700 shrink-0"
-                              aria-label="Verified Student"
+                              aria-label="Verified Account"
                             />
                           )}
                           <span className="text-xs font-semibold text-teal-700">
@@ -459,12 +501,10 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
                     )}
                   </div>
 
-                  {/* Post Content */}
                   <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-words">
                     {post.content}
                   </p>
 
-                  {/* Public Replies Thread */}
                   <div className="pl-3 sm:pl-4 border-l-2 border-teal-200/80 space-y-2.5">
                     {post.replies.length > 0 && (
                       <div className="space-y-2">
@@ -508,7 +548,6 @@ export const FreedomWallView: React.FC<FreedomWallViewProps> = ({
                       </div>
                     )}
 
-                    {/* Reply Input for Account Holders (or prompt for guests) */}
                     {student ? (
                       <form onSubmit={(e) => handleSendReply(e, post.id)} className="space-y-2">
                         <div className="flex items-center gap-2">

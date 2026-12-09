@@ -2,6 +2,8 @@ export type EducationLevel = 'High School' | 'College';
 
 export type VerificationStatus = 'pending' | 'verified' | 'rejected';
 
+export type AppRole = 'home' | 'student' | 'driver';
+
 export type ReportStatus =
   | 'Submitted'
   | 'Under review'
@@ -23,6 +25,7 @@ export interface FareRules {
 
 export interface StudentProfile {
   id: string;
+  ownerUid?: string;
   studentNumber: string;
   fullName: string;
   email: string;
@@ -37,6 +40,24 @@ export interface StudentProfile {
   verificationStatus: VerificationStatus;
   verificationNote?: string;
   consentAccepted: boolean;
+  passwordHash?: string;
+  createdAt: string;
+  updatedAt: string;
+  pendingSync?: boolean;
+}
+
+export interface DriverProfile {
+  id: string;
+  ownerUid?: string;
+  fullName: string;
+  plateNumber: string;
+  todaName?: string;
+  licenseNumber?: string;
+  contactNumber?: string;
+  verificationStatus: VerificationStatus;
+  verificationNote?: string;
+  consentAccepted: boolean;
+  passwordHash?: string;
   createdAt: string;
   updatedAt: string;
   pendingSync?: boolean;
@@ -51,6 +72,7 @@ export interface GpsPoint {
 
 export interface TripRecord {
   id: string;
+  ownerUid?: string;
   studentId: string;
   originLabel: string;
   destinationLabel: string;
@@ -68,6 +90,7 @@ export interface TripRecord {
 
 export interface FareDisputeReport {
   id: string;
+  ownerUid?: string;
   studentId: string;
   studentName: string;
   studentSchool: string;
@@ -80,6 +103,8 @@ export interface FareDisputeReport {
   incidentDatetime: string;
   additionalDetails: string;
   status: ReportStatus;
+  driverReply?: string;
+  driverRepliedAt?: string | null;
   adminResponse: string;
   respondedAt: string | null;
   createdAt: string;
@@ -92,6 +117,9 @@ export interface AdminAnalytics {
   totalStudents: number;
   verifiedStudents: number;
   pendingStudents: number;
+  totalDrivers?: number;
+  verifiedDrivers?: number;
+  pendingDrivers?: number;
   averageOvercharge: number;
   statusBreakdown: { status: ReportStatus; count: number }[];
   topReportedRoutes: {
@@ -107,6 +135,7 @@ export type FreedomWallTopic = 'General' | 'Commute Tips' | 'Fare Check' | 'Shou
 export interface FreedomWallReply {
   id: string;
   postId: string;
+  ownerUid?: string;
   studentId: string;
   authorName: string;
   authorSchool: string;
@@ -119,6 +148,7 @@ export interface FreedomWallReply {
 
 export interface FreedomWallPost {
   id: string;
+  ownerUid?: string;
   studentId: string;
   authorName: string;
   authorSchool: string;
@@ -130,4 +160,3 @@ export interface FreedomWallPost {
   replies: FreedomWallReply[];
   pendingSync?: boolean;
 }
-

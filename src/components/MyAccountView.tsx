@@ -6,8 +6,11 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Cloud,
+  FileWarning,
   GraduationCap,
   HardDrive,
+  Lock,
   LogOut,
   MapPin,
   MessagesSquare,
@@ -15,29 +18,38 @@ import {
   Phone,
   RefreshCw,
   School,
-  Settings,
   SlidersHorizontal,
   Wallet,
   XCircle,
 } from 'lucide-react';
 import { formatPhp } from '../lib/bulanData';
-import type { FareRules, FreedomWallPost, StudentProfile, TripRecord } from '../types';
+import { isCloudSyncReady } from '../lib/cloudStore';
+import { signInWithGoogle } from '../lib/firebase';
+import type { StudentRegistrationPayload } from '../lib/offlineStore';
+import type {
+  FareDisputeReport,
+  FareRules,
+  FreedomWallPost,
+  StudentProfile,
+  TripRecord,
+} from '../types';
 import { StudentRegistrationView } from './StudentRegistrationView';
 
 interface MyAccountViewProps {
   student: StudentProfile | null;
   isHydrating?: boolean;
   trips: TripRecord[];
+  reports: FareDisputeReport[];
   freedomWall: FreedomWallPost[];
   fareRules: FareRules;
   isOnline: boolean;
   pendingSyncCount: number;
   onRegister: (
-    profile: Omit<StudentProfile, 'verificationStatus' | 'createdAt' | 'updatedAt'>
+    profile: StudentRegistrationPayload
   ) => Promise<{ student: StudentProfile; synced: boolean }>;
   onRestoreAccount?: (student: StudentProfile) => void;
   onRefreshStatus: () => Promise<void>;
-  onNavigateTab: (tab: 'track' | 'matrix' | 'wall' | 'account') => void;
+  onNavigateTab: (tab: 'track' | 'matrix' | 'reports' | 'wall' | 'account') => void;
   onSwitchAccount: () => void;
 }
 
@@ -63,6 +75,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
   student,
   isHydrating = false,
   trips,
+  reports,
   freedomWall,
   fareRules,
   isOnline,
@@ -73,8 +86,8 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
   onNavigateTab,
   onSwitchAccount,
 }) => {
-  const [editingProfile, setEditingProfile] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [cloudReady, setCloudReady] = useState(() => isCloudSyncReady());
   const [confirmSwitch, setConfirmSwitch] = useState(false);
 
   const metrics = useMemo(() => {
@@ -108,32 +121,35 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
     }
   };
 
+  const handleConnectGoogle = async () => {
+    try {
+      await signInWithGoogle();
+      setCloudReady(true);
+      await onRefreshStatus();
+    } catch {
+      // User dismissed sign-in
+    }
+  };
+
   if (!student && isHydrating) {
     return (
       <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3 shadow-sm">
         <RefreshCw className="w-7 h-7 text-teal-700 animate-spin mx-auto" />
         <h2 className="text-base font-bold text-slate-900">Restoring Your Student Account</h2>
         <p className="text-xs text-slate-600">
-          Checking your verified student session on this device...
+          Checking your registered student session on this device...
         </p>
       </div>
     );
   }
 
-  // If unregistered or currently editing profile/ID, display full registration & ID editor
-  if (!student || editingProfile) {
+  if (!student) {
     return (
       <div className="space-y-6">
         <StudentRegistrationView
-          student={student}
-          startInEditMode={editingProfile}
-          onCancelEdit={() => setEditingProfile(false)}
+          student={null}
           onRestoreAccount={onRestoreAccount}
-          onRegister={async (profile) => {
-            const res = await onRegister(profile);
-            setEditingProfile(false);
-            return res;
-          }}
+          onRegister={onRegister}
           onRefreshStatus={onRefreshStatus}
         />
       </div>
@@ -147,11 +163,8 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left Column: Curved Teal Student Profile Card + Info Rows + Verified Banner + Action Rows */}
       <div className="lg:col-span-5 space-y-4">
-        {/* Profile Header + Overlapping Info Card */}
         <section className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm">
-          {/* Curved Teal Header */}
           <div className="relative bg-gradient-to-b from-[#0E7490] via-[#0F766E] to-[#115E59] pt-8 pb-12 px-6 text-center text-white">
             <div className="w-20 h-20 mx-auto rounded-full bg-gradient-to-br from-teal-300/35 to-teal-900/40 border-2 border-teal-200/70 flex items-center justify-center shadow-inner">
               <span className="font-display text-2xl font-extrabold tracking-tight text-white">
@@ -166,7 +179,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
               {student.verificationStatus === 'verified' ? (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-50 text-teal-900 text-xs font-semibold">
                   <CheckCircle2 className="w-3.5 h-3.5 text-teal-700" />
-                  Verified
+                  Approved Student
                 </span>
               ) : student.verificationStatus === 'rejected' ? (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-50 text-red-900 text-xs font-semibold">
@@ -176,12 +189,11 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-900 text-xs font-semibold">
                   <Clock className="w-3.5 h-3.5 text-amber-700" />
-                  Pending Review
+                  Pending Admin Approval
                 </span>
               )}
             </div>
 
-            {/* Subtle curved bottom divider */}
             <svg
               viewBox="0 0 400 24"
               preserveAspectRatio="none"
@@ -192,7 +204,6 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             </svg>
           </div>
 
-          {/* Info Rows */}
           <div className="divide-y divide-slate-100 px-5 pb-2">
             <div className="py-3.5 flex items-start gap-3.5">
               <School className="w-5 h-5 text-rose-700 shrink-0 mt-1" />
@@ -254,7 +265,6 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
           </div>
         </section>
 
-        {/* "Student Verified!" Highlight Banner */}
         <section
           className={`rounded-2xl p-4 sm:p-5 text-white flex items-center gap-4 ${
             student.verificationStatus === 'verified'
@@ -277,22 +287,32 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             </h2>
             <p className="text-xs text-white/90 mt-0.5">
               {student.verificationStatus === 'verified'
-                ? `Student rate (${fareRules.studentDiscountPercent}% discount) is applied to all your rides.`
-                : student.verificationNote || 'Please update your school ID images to verify.'}
+                ? `Student rate (${fareRules.studentDiscountPercent}% discount) is active for rides and reports.`
+                : student.verificationNote ||
+                  'Your account is awaiting administrator review before rides and reports unlock.'}
             </p>
           </div>
         </section>
 
-        {/* Action Menu Card */}
+        {/* Read-only lock notice + Action Menu Card */}
         <section className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 overflow-hidden shadow-sm">
+          <div className="px-4 sm:px-5 py-3 flex items-center gap-3 bg-slate-50/70">
+            <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+            <span className="text-xs text-slate-600">
+              Saved registration details are locked and cannot be edited after registration.
+            </span>
+          </div>
+
           <button
             type="button"
-            onClick={() => setEditingProfile(true)}
+            onClick={() => onNavigateTab('reports')}
             className="w-full min-h-[54px] px-4 sm:px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors text-left"
           >
             <div className="flex items-center gap-3">
-              <Settings className="w-5 h-5 text-slate-700" />
-              <span className="text-sm font-semibold text-slate-900">Edit Profile</span>
+              <FileWarning className="w-5 h-5 text-amber-600" />
+              <span className="text-sm font-semibold text-slate-900">
+                My Fare Reports ({reports.length})
+              </span>
             </div>
             <ChevronRight className="w-4 h-4 text-slate-400" />
           </button>
@@ -304,10 +324,26 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
           >
             <div className="flex items-center gap-3">
               <SlidersHorizontal className="w-5 h-5 text-teal-700" />
-              <span className="text-sm font-semibold text-slate-900">Rate Settings & Fare Matrix</span>
+              <span className="text-sm font-semibold text-slate-900">Fare Matrix & Rates</span>
             </div>
             <ChevronRight className="w-4 h-4 text-slate-400" />
           </button>
+
+          {!cloudReady && isOnline && (
+            <button
+              type="button"
+              onClick={() => void handleConnectGoogle()}
+              className="w-full min-h-[54px] px-4 sm:px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors text-left"
+            >
+              <div className="flex items-center gap-3">
+                <Cloud className="w-5 h-5 text-teal-700" />
+                <span className="text-sm font-semibold text-slate-900">
+                  Connect Google Online Cloud Sync
+                </span>
+              </div>
+              <ChevronRight className="w-4 h-4 text-slate-400" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -318,7 +354,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             <div className="flex items-center gap-3">
               <RefreshCw className={`w-5 h-5 text-teal-700 ${syncing ? 'animate-spin' : ''}`} />
               <span className="text-sm font-semibold text-slate-900">
-                {isOnline ? 'Sync Account Records' : 'Offline Mode Active'}
+                {isOnline ? 'Refresh Approval & Sync Records' : 'Offline Mode Active'}
               </span>
             </div>
             <span className="text-xs text-slate-500">
@@ -334,14 +370,14 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             >
               <div className="flex items-center gap-3">
                 <LogOut className="w-5 h-5 text-slate-600" />
-                <span className="text-sm font-semibold text-slate-900">Switch Student Account</span>
+                <span className="text-sm font-semibold text-slate-900">Sign Out / Switch Account</span>
               </div>
               <ChevronRight className="w-4 h-4 text-slate-400" />
             </button>
           ) : (
             <div className="px-4 sm:px-5 py-3 bg-red-50 flex items-center justify-between gap-3">
               <span className="text-xs font-semibold text-red-900">
-                Clear local profile on this device?
+                Sign out from this device?
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -367,9 +403,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
         </section>
       </div>
 
-      {/* Right Column: Account KPIs, School ID Front/Back Cards, and Recent Activity */}
       <div className="lg:col-span-7 space-y-6">
-        {/* 4-Metric KPI Grid */}
         <section className="grid grid-cols-2 sm:grid-cols-4 gap-3.5" aria-label="Account Metrics">
           <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-1">
             <div className="flex items-center justify-between text-xs text-slate-500">
@@ -412,32 +446,22 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
 
           <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-1">
             <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Cache</span>
+              <span>Reports</span>
               <HardDrive className="w-4 h-4 text-slate-600" />
             </div>
-            <p className="text-lg font-bold text-slate-900">
-              {pendingSyncCount === 0 ? 'Synced' : `${pendingSyncCount} Queued`}
+            <p className="text-2xl font-bold font-mono tabular-nums text-slate-900">
+              {reports.length}
             </p>
             <p className="text-xs text-slate-500">{isOnline ? 'Online' : 'Offline'}</p>
           </div>
         </section>
 
-        {/* Submitted Front & Back School ID Card */}
         <section className="bg-white rounded-3xl border border-slate-200 p-5 space-y-4 shadow-sm">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">Submitted School ID</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {student.verificationNote || 'Verified Bulan student identification card'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setEditingProfile(true)}
-              className="text-xs font-semibold text-teal-700 hover:underline whitespace-nowrap"
-            >
-              Update ID
-            </button>
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Submitted School ID (Read-Only)</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {student.verificationNote || 'Submitted Bulan student identification card'}
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -452,7 +476,7 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                     className="w-full h-full object-contain"
                   />
                 ) : (
-                  <span className="text-xs text-teal-700 font-medium">Verified ID on file</span>
+                  <span className="text-xs text-teal-700 font-medium">ID photo on file</span>
                 )}
               </div>
             </div>
@@ -467,14 +491,13 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
                     className="w-full h-full object-contain"
                   />
                 ) : (
-                  <span className="text-xs text-teal-700 font-medium">Verified ID on file</span>
+                  <span className="text-xs text-teal-700 font-medium">ID photo on file</span>
                 )}
               </div>
             </div>
           </div>
         </section>
 
-        {/* Recent Trips & Reports Activity */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <section className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3.5 shadow-sm">
             <div className="flex items-center justify-between">
@@ -496,7 +519,10 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             ) : (
               <ul className="divide-y divide-slate-100">
                 {trips.slice(0, 3).map((trip) => (
-                  <li key={trip.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2">
+                  <li
+                    key={trip.id}
+                    className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2"
+                  >
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-slate-900 truncate">
                         {trip.originLabel} → {trip.destinationLabel}

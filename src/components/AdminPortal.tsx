@@ -11,13 +11,20 @@ import {
   MessageSquare,
   RefreshCw,
   Settings2,
+  Truck,
   UserCheck,
   X,
   XCircle,
 } from 'lucide-react';
 import { formatPhp } from '../lib/bulanData';
+import {
+  adminUpdateCloudDriverStatus,
+  adminUpdateCloudStudentStatus,
+  updateCloudFareRules,
+} from '../lib/cloudStore';
 import type {
   AdminAnalytics,
+  DriverProfile,
   FareDisputeReport,
   FareRules,
   ReportStatus,
@@ -70,7 +77,9 @@ export const AdminPortal: React.FC = () => {
   const [loggingIn, setLoggingIn] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('verifications');
+  const [verifyTarget, setVerifyTarget] = useState<'students' | 'drivers'>('students');
   const [students, setStudents] = useState<StudentProfile[]>([]);
+  const [drivers, setDrivers] = useState<DriverProfile[]>([]);
   const [reports, setReports] = useState<FareDisputeReport[]>([]);
   const [fareRules, setFareRules] = useState<FareRules | null>(null);
   const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
@@ -83,7 +92,9 @@ export const AdminPortal: React.FC = () => {
 
   // Selected review drafts
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
   const [verificationNote, setVerificationNote] = useState('');
+  const [driverVerificationNote, setDriverVerificationNote] = useState('');
   const [zoomImage, setZoomImage] = useState<{ src: string; title: string } | null>(null);
 
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
@@ -106,8 +117,9 @@ export const AdminPortal: React.FC = () => {
     if (!token) return;
     setLoadingData(true);
     try {
-      const [sRes, rRes, fRes, aRes] = await Promise.all([
+      const [sRes, dRes, rRes, fRes, aRes] = await Promise.all([
         fetch('/api/admin/students', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch('/api/admin/drivers', { headers: { Authorization: `Bearer ${token}` } }),
         fetch('/api/admin/reports', { headers: { Authorization: `Bearer ${token}` } }),
         fetch('/api/fare-rules'),
         fetch('/api/admin/analytics', { headers: { Authorization: `Bearer ${token}` } }),
@@ -125,6 +137,14 @@ export const AdminPortal: React.FC = () => {
         if (!selectedStudentId && sList.length > 0) {
           setSelectedStudentId(sList[0].id);
           setVerificationNote(sList[0].verificationNote || '');
+        }
+      }
+      if (dRes.ok) {
+        const dList = (await dRes.json()) as DriverProfile[];
+        setDrivers(dList);
+        if (!selectedDriverId && dList.length > 0) {
+          setSelectedDriverId(dList[0].id);
+          setDriverVerificationNote(dList[0].verificationNote || '');
         }
       }
       if (rRes.ok) {
@@ -147,7 +167,7 @@ export const AdminPortal: React.FC = () => {
     } finally {
       setLoadingData(false);
     }
-  }, [token, selectedStudentId, selectedReportId]);
+  }, [token, selectedStudentId, selectedDriverId, selectedReportId]);
 
   useEffect(() => {
     if (token) {
@@ -220,9 +240,19 @@ export const AdminPortal: React.FC = () => {
     return students.filter((s) => s.verificationStatus === studentFilter);
   }, [students, studentFilter]);
 
+  const filteredDrivers = useMemo(() => {
+    if (studentFilter === 'all') return drivers;
+    return drivers.filter((d) => d.verificationStatus === studentFilter);
+  }, [drivers, studentFilter]);
+
   const activeStudent = useMemo(
     () => students.find((s) => s.id === selectedStudentId) || filteredStudents[0] || null,
     [students, selectedStudentId, filteredStudents]
+  );
+
+  const activeDriver = useMemo(
+    () => drivers.find((d) => d.id === selectedDriverId) || filteredDrivers[0] || null,
+    [drivers, selectedDriverId, filteredDrivers]
   );
 
   const filteredReports = useMemo(() => {
@@ -249,10 +279,11 @@ export const AdminPortal: React.FC = () => {
       });
       if (res.ok) {
         const updated = (await res.json()) as StudentProfile;
+        await adminUpdateCloudStudentStatus(studentId, status, verificationNote.trim());
         setStudents((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
         setActionBanner(
           `Student ${updated.fullName} marked as ${
-            status === 'verified' ? 'Verified' : 'Rejected'
+            status === 'verified' ? 'Approved' : 'Rejected'
           }.`
         );
         void loadAdminData();
@@ -261,6 +292,43 @@ export const AdminPortal: React.FC = () => {
       }
     } catch {
       setActionBanner('Network error while updating verification status.');
+    } finally {
+      setSavingUpdate(false);
+    }
+  };
+
+  const handleVerifyDriverDecision = async (driverId: string, status: VerificationStatus) => {
+    setSavingUpdate(true);
+    setActionBanner(null);
+    try {
+      const res = await fetch(`/api/admin/drivers/${encodeURIComponent(driverId)}`, {
+        method: 'PATCH',
+        headers: authHeaders,
+        body: JSON.stringify({
+          verificationStatus: status,
+          verificationNote: driverVerificationNote.trim(),
+        }),
+      });
+      if (res.ok) {
+        const updated = (await res.json()) as DriverProfile;
+        await adminUpdateCloudDriverStatus(
+          driverId,
+          updated.plateNumber,
+          status,
+          driverVerificationNote.trim()
+        );
+        setDrivers((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+        setActionBanner(
+          `Driver ${updated.fullName} (${updated.plateNumber}) marked as ${
+            status === 'verified' ? 'Approved' : 'Rejected'
+          }.`
+        );
+        void loadAdminData();
+      } else {
+        setActionBanner('Unable to update driver verification status.');
+      }
+    } catch {
+      setActionBanner('Network error while updating driver verification.');
     } finally {
       setSavingUpdate(false);
     }
@@ -308,6 +376,7 @@ export const AdminPortal: React.FC = () => {
       });
       if (res.ok) {
         const updated = (await res.json()) as FareRules;
+        await updateCloudFareRules(updated).catch(() => undefined);
         setFareRules(updated);
         setMatrixForm(updated);
         setActionBanner(`Updated active fare matrix to ${updated.versionName}.`);
@@ -435,7 +504,7 @@ export const AdminPortal: React.FC = () => {
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
-              Student Verifications
+              Account Verifications
             </button>
             <button
               type="button"
@@ -468,7 +537,7 @@ export const AdminPortal: React.FC = () => {
               className="hidden sm:inline-flex min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg items-center gap-1.5 whitespace-nowrap"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              Student App
+              Role Home
             </button>
             <button
               type="button"
@@ -488,7 +557,9 @@ export const AdminPortal: React.FC = () => {
           <div className="text-xs text-slate-500">
             Signed in as <span className="font-semibold text-slate-800">{adminEmail}</span>
             <span aria-hidden="true"> · </span>
-            <span>{students.length} registrations</span>
+            <span>{students.length} students</span>
+            <span aria-hidden="true"> · </span>
+            <span>{drivers.length} drivers</span>
             <span aria-hidden="true"> · </span>
             <span>{reports.length} fare reports</span>
           </div>
@@ -522,237 +593,403 @@ export const AdminPortal: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 1: STUDENT VERIFICATION MANAGEMENT */}
+        {/* TAB 1: STUDENT & DRIVER VERIFICATION MANAGEMENT */}
         {activeTab === 'verifications' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left List */}
-            <section className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 p-5 space-y-4 shadow-sm">
-              <div className="flex items-center justify-between">
-                <h1 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <UserCheck className="w-5 h-5 text-teal-700" />
-                  Student Registrations
-                </h1>
-              </div>
+          <div className="space-y-4">
+            <div className="inline-flex p-1 bg-white rounded-xl border border-slate-200 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setVerifyTarget('students')}
+                className={`min-h-[38px] px-4 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors ${
+                  verifyTarget === 'students'
+                    ? 'bg-[#0F766E] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <UserCheck className="w-4 h-4" />
+                Students ({students.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setVerifyTarget('drivers')}
+                className={`min-h-[38px] px-4 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors ${
+                  verifyTarget === 'drivers'
+                    ? 'bg-[#0F766E] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Truck className="w-4 h-4" />
+                Drivers ({drivers.length})
+              </button>
+            </div>
 
-              <div className="flex items-center gap-1.5 overflow-x-auto">
-                {(['all', 'pending', 'verified', 'rejected'] as const).map((status) => (
-                  <button
-                    key={status}
-                    type="button"
-                    onClick={() => setStudentFilter(status)}
-                    className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg capitalize transition-colors ${
-                      studentFilter === status
-                        ? 'bg-[#0F766E] text-white'
-                        : 'bg-slate-100 text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {status}
-                  </button>
-                ))}
-              </div>
-
-              {filteredStudents.length === 0 ? (
-                <p className="py-10 text-center text-sm text-slate-500">
-                  No student registrations match this filter.
-                </p>
-              ) : (
-                <div className="divide-y divide-slate-100 border-t border-slate-100">
-                  {filteredStudents.map((stu) => {
-                    const selected = activeStudent?.id === stu.id;
-                    return (
+            {verifyTarget === 'drivers' ? (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <section className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 p-5 space-y-4 shadow-sm">
+                  <h1 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <Truck className="w-5 h-5 text-teal-700" />
+                    Driver Registrations
+                  </h1>
+                  <div className="flex items-center gap-1.5 overflow-x-auto">
+                    {(['all', 'pending', 'verified', 'rejected'] as const).map((status) => (
                       <button
-                        key={stu.id}
+                        key={status}
                         type="button"
-                        onClick={() => {
-                          setSelectedStudentId(stu.id);
-                          setVerificationNote(stu.verificationNote || '');
-                        }}
-                        className={`w-full text-left py-3.5 px-3 rounded-xl transition-colors flex items-start justify-between gap-3 ${
-                          selected ? 'bg-teal-50/80' : 'hover:bg-slate-50'
+                        onClick={() => setStudentFilter(status)}
+                        className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg capitalize transition-colors ${
+                          studentFilter === status
+                            ? 'bg-[#0F766E] text-white'
+                            : 'bg-slate-100 text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-slate-900 truncate">
-                            {stu.fullName}
+                        {status}
+                      </button>
+                    ))}
+                  </div>
+                  {filteredDrivers.length === 0 ? (
+                    <p className="py-10 text-center text-sm text-slate-500">
+                      No driver registrations match this filter.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-100 border-t border-slate-100">
+                      {filteredDrivers.map((drv) => {
+                        const selected = activeDriver?.id === drv.id;
+                        return (
+                          <button
+                            key={drv.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedDriverId(drv.id);
+                              setDriverVerificationNote(drv.verificationNote || '');
+                            }}
+                            className={`w-full text-left py-3.5 px-3 rounded-xl transition-colors flex items-start justify-between gap-3 ${
+                              selected ? 'bg-teal-50/80' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-slate-900 truncate">
+                                {drv.fullName}
+                              </p>
+                              <p className="text-xs font-mono text-teal-800 mt-0.5">
+                                {drv.plateNumber}
+                              </p>
+                              <p className="text-xs text-slate-500 truncate mt-0.5">
+                                {drv.todaName || 'Bulan TODA'}
+                              </p>
+                            </div>
+                            <span
+                              className={`text-xs font-semibold shrink-0 flex items-center gap-1 ${
+                                drv.verificationStatus === 'verified'
+                                  ? 'text-emerald-700'
+                                  : drv.verificationStatus === 'rejected'
+                                  ? 'text-red-700'
+                                  : 'text-amber-700'
+                              }`}
+                            >
+                              {drv.verificationStatus}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                <section className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-5 shadow-sm">
+                  {!activeDriver ? (
+                    <p className="py-12 text-center text-sm text-slate-500">
+                      Select a driver registration to approve or decline.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100">
+                        <div>
+                          <h2 className="text-xl font-bold text-slate-900">{activeDriver.fullName}</h2>
+                          <p className="text-sm font-mono font-semibold text-teal-800 mt-0.5">
+                            Plate: {activeDriver.plateNumber}
                           </p>
-                          <p className="text-xs text-slate-600 truncate mt-0.5">{stu.schoolName}</p>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            {stu.educationLevel} · {stu.gradeOrYear}
+                          <p className="text-xs text-slate-500 mt-1">
+                            TODA: {activeDriver.todaName || 'Bulan TODA'} · License:{' '}
+                            {activeDriver.licenseNumber || 'N/A'} · Contact:{' '}
+                            {activeDriver.contactNumber || 'N/A'}
                           </p>
                         </div>
+                        <span className="text-xs font-bold capitalize text-slate-700">
+                          Status: {activeDriver.verificationStatus}
+                        </span>
+                      </div>
+
+                      <div className="space-y-3">
+                        <label
+                          htmlFor="drv-verify-note"
+                          className="block text-xs font-semibold text-slate-700"
+                        >
+                          Verification Note (Visible to Driver)
+                        </label>
+                        <textarea
+                          id="drv-verify-note"
+                          rows={2}
+                          value={driverVerificationNote}
+                          onChange={(e) => setDriverVerificationNote(e.target.value)}
+                          placeholder="Optional note (e.g., TODA membership confirmed)"
+                          className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
+                        />
+                        <div className="flex flex-wrap gap-3">
+                          <button
+                            type="button"
+                            disabled={savingUpdate}
+                            onClick={() => void handleVerifyDriverDecision(activeDriver.id, 'verified')}
+                            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            Approve Driver
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingUpdate}
+                            onClick={() => void handleVerifyDriverDecision(activeDriver.id, 'rejected')}
+                            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                          >
+                            <XCircle className="w-4 h-4" />
+                            Reject Driver
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </section>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Left List */}
+                <section className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 p-5 space-y-4 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <h1 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <UserCheck className="w-5 h-5 text-teal-700" />
+                      Student Registrations
+                    </h1>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 overflow-x-auto">
+                    {(['all', 'pending', 'verified', 'rejected'] as const).map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => setStudentFilter(status)}
+                        className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg capitalize transition-colors ${
+                          studentFilter === status
+                            ? 'bg-[#0F766E] text-white'
+                            : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {status}
+                      </button>
+                    ))}
+                  </div>
+
+                  {filteredStudents.length === 0 ? (
+                    <p className="py-10 text-center text-sm text-slate-500">
+                      No student registrations match this filter.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-100 border-t border-slate-100">
+                      {filteredStudents.map((stu) => {
+                        const selected = activeStudent?.id === stu.id;
+                        return (
+                          <button
+                            key={stu.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedStudentId(stu.id);
+                              setVerificationNote(stu.verificationNote || '');
+                            }}
+                            className={`w-full text-left py-3.5 px-3 rounded-xl transition-colors flex items-start justify-between gap-3 ${
+                              selected ? 'bg-teal-50/80' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-slate-900 truncate">
+                                {stu.fullName}
+                              </p>
+                              <p className="text-xs text-slate-600 truncate mt-0.5">{stu.schoolName}</p>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                {stu.educationLevel} · {stu.gradeOrYear}
+                              </p>
+                            </div>
+                            <span
+                              className={`text-xs font-semibold shrink-0 flex items-center gap-1 ${
+                                stu.verificationStatus === 'verified'
+                                  ? 'text-emerald-700'
+                                  : stu.verificationStatus === 'rejected'
+                                  ? 'text-red-700'
+                                  : 'text-amber-700'
+                              }`}
+                            >
+                              {stu.verificationStatus === 'verified' ? (
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              ) : stu.verificationStatus === 'rejected' ? (
+                                <XCircle className="w-3.5 h-3.5" />
+                              ) : (
+                                <Clock className="w-3.5 h-3.5" />
+                              )}
+                              {stu.verificationStatus}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                {/* Right Detail Inspector */}
+                <section className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-5 shadow-sm">
+                  {!activeStudent ? (
+                    <p className="py-12 text-center text-sm text-slate-500">
+                      Select a student registration to inspect their school ID and details.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100">
+                        <div>
+                          <h2 className="text-xl font-bold text-slate-900">{activeStudent.fullName}</h2>
+                          <p className="text-sm text-slate-600 mt-0.5">{activeStudent.schoolName}</p>
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
+                            <span className="font-mono">ID: {activeStudent.studentNumber}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {activeStudent.educationLevel} ({activeStudent.gradeOrYear})
+                            </span>
+                            {activeStudent.track && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{activeStudent.track}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
                         <span
-                          className={`text-xs font-semibold shrink-0 flex items-center gap-1 ${
-                            stu.verificationStatus === 'verified'
+                          className={`text-xs font-bold capitalize ${
+                            activeStudent.verificationStatus === 'verified'
                               ? 'text-emerald-700'
-                              : stu.verificationStatus === 'rejected'
+                              : activeStudent.verificationStatus === 'rejected'
                               ? 'text-red-700'
                               : 'text-amber-700'
                           }`}
                         >
-                          {stu.verificationStatus === 'verified' ? (
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          ) : stu.verificationStatus === 'rejected' ? (
-                            <XCircle className="w-3.5 h-3.5" />
-                          ) : (
-                            <Clock className="w-3.5 h-3.5" />
-                          )}
-                          {stu.verificationStatus}
+                          Status: {activeStudent.verificationStatus}
                         </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* Right Detail Inspector */}
-            <section className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-5 shadow-sm">
-              {!activeStudent ? (
-                <p className="py-12 text-center text-sm text-slate-500">
-                  Select a student registration to inspect their school ID and details.
-                </p>
-              ) : (
-                <>
-                  <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100">
-                    <div>
-                      <h2 className="text-xl font-bold text-slate-900">{activeStudent.fullName}</h2>
-                      <p className="text-sm text-slate-600 mt-0.5">{activeStudent.schoolName}</p>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
-                        <span className="font-mono">ID: {activeStudent.studentNumber}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {activeStudent.educationLevel} ({activeStudent.gradeOrYear})
-                        </span>
-                        {activeStudent.track && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{activeStudent.track}</span>
-                          </>
-                        )}
                       </div>
-                    </div>
-                    <span
-                      className={`text-xs font-bold capitalize ${
-                        activeStudent.verificationStatus === 'verified'
-                          ? 'text-emerald-700'
-                          : activeStudent.verificationStatus === 'rejected'
-                          ? 'text-red-700'
-                          : 'text-amber-700'
-                      }`}
-                    >
-                      Status: {activeStudent.verificationStatus}
-                    </span>
-                  </div>
 
-                  {/* Front and Back School ID Inspection */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-                      <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
-                        <span>Front of School ID</span>
-                        {activeStudent.idFrontImage && activeStudent.idFrontImage !== '__idb__' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                          <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                            <span>Front of School ID</span>
+                            {activeStudent.idFrontImage && activeStudent.idFrontImage !== '__idb__' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setZoomImage({
+                                    src: activeStudent.idFrontImage,
+                                    title: `${activeStudent.fullName} — Front of School ID`,
+                                  })
+                                }
+                                className="text-teal-700 hover:underline"
+                              >
+                                Enlarge
+                              </button>
+                            )}
+                          </div>
+                          <div className="aspect-[16/10] rounded-lg overflow-hidden bg-white border border-slate-200 flex items-center justify-center">
+                            {activeStudent.idFrontImage && activeStudent.idFrontImage !== '__idb__' ? (
+                              <img
+                                src={activeStudent.idFrontImage}
+                                alt="Student school ID front"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-contain"
+                              />
+                            ) : (
+                              <span className="text-xs text-slate-500">No front ID image</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                          <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                            <span>Back of School ID</span>
+                            {activeStudent.idBackImage && activeStudent.idBackImage !== '__idb__' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setZoomImage({
+                                    src: activeStudent.idBackImage,
+                                    title: `${activeStudent.fullName} — Back of School ID`,
+                                  })
+                                }
+                                className="text-teal-700 hover:underline"
+                              >
+                                Enlarge
+                              </button>
+                            )}
+                          </div>
+                          <div className="aspect-[16/10] rounded-lg overflow-hidden bg-white border border-slate-200 flex items-center justify-center">
+                            {activeStudent.idBackImage && activeStudent.idBackImage !== '__idb__' ? (
+                              <img
+                                src={activeStudent.idBackImage}
+                                alt="Student school ID back"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-contain"
+                              />
+                            ) : (
+                              <span className="text-xs text-slate-500">No back ID image</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3 pt-2 border-t border-slate-100">
+                        <div>
+                          <label
+                            htmlFor="verification-note"
+                            className="block text-xs font-semibold text-slate-700 mb-1"
+                          >
+                            Verification Note (Visible to Student)
+                          </label>
+                          <textarea
+                            id="verification-note"
+                            rows={2}
+                            value={verificationNote}
+                            onChange={(e) => setVerificationNote(e.target.value)}
+                            placeholder="Optional note (e.g., ID verified or reason for rejection)"
+                            className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap gap-3">
                           <button
                             type="button"
-                            onClick={() =>
-                              setZoomImage({
-                                src: activeStudent.idFrontImage,
-                                title: `${activeStudent.fullName} — Front of School ID`,
-                              })
-                            }
-                            className="text-teal-700 hover:underline"
+                            disabled={savingUpdate}
+                            onClick={() => void handleVerifyDecision(activeStudent.id, 'verified')}
+                            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
                           >
-                            Enlarge
+                            <CheckCircle2 className="w-4 h-4" />
+                            Approve Verification
                           </button>
-                        )}
-                      </div>
-                      <div className="aspect-[16/10] rounded-lg overflow-hidden bg-white border border-slate-200 flex items-center justify-center">
-                        {activeStudent.idFrontImage && activeStudent.idFrontImage !== '__idb__' ? (
-                          <img
-                            src={activeStudent.idFrontImage}
-                            alt="Student school ID front"
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-contain"
-                          />
-                        ) : (
-                          <span className="text-xs text-slate-500">No front ID image</span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-                      <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
-                        <span>Back of School ID</span>
-                        {activeStudent.idBackImage && activeStudent.idBackImage !== '__idb__' && (
                           <button
                             type="button"
-                            onClick={() =>
-                              setZoomImage({
-                                src: activeStudent.idBackImage,
-                                title: `${activeStudent.fullName} — Back of School ID`,
-                              })
-                            }
-                            className="text-teal-700 hover:underline"
+                            disabled={savingUpdate}
+                            onClick={() => void handleVerifyDecision(activeStudent.id, 'rejected')}
+                            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
                           >
-                            Enlarge
+                            <XCircle className="w-4 h-4" />
+                            Reject Verification
                           </button>
-                        )}
+                        </div>
                       </div>
-                      <div className="aspect-[16/10] rounded-lg overflow-hidden bg-white border border-slate-200 flex items-center justify-center">
-                        {activeStudent.idBackImage && activeStudent.idBackImage !== '__idb__' ? (
-                          <img
-                            src={activeStudent.idBackImage}
-                            alt="Student school ID back"
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-contain"
-                          />
-                        ) : (
-                          <span className="text-xs text-slate-500">No back ID image</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3 pt-2 border-t border-slate-100">
-                    <div>
-                      <label
-                        htmlFor="verification-note"
-                        className="block text-xs font-semibold text-slate-700 mb-1"
-                      >
-                        Verification Note (Visible to Student)
-                      </label>
-                      <textarea
-                        id="verification-note"
-                        rows={2}
-                        value={verificationNote}
-                        onChange={(e) => setVerificationNote(e.target.value)}
-                        placeholder="Optional note (e.g., ID verified or reason for rejection)"
-                        className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap gap-3">
-                      <button
-                        type="button"
-                        disabled={savingUpdate}
-                        onClick={() => void handleVerifyDecision(activeStudent.id, 'verified')}
-                        className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                        Approve Verification
-                      </button>
-                      <button
-                        type="button"
-                        disabled={savingUpdate}
-                        onClick={() => void handleVerifyDecision(activeStudent.id, 'rejected')}
-                        className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
-                      >
-                        <XCircle className="w-4 h-4" />
-                        Reject Verification
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </section>
+                    </>
+                  )}
+                </section>
+              </div>
+            )}
           </div>
         )}
 
@@ -898,6 +1135,17 @@ export const AdminPortal: React.FC = () => {
                     </div>
                   )}
 
+                  {activeReport.driverReply && (
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold text-blue-900">
+                        Driver Reply ({activeReport.plateNumber})
+                      </p>
+                      <p className="text-sm text-blue-950 bg-blue-50/70 p-3.5 rounded-xl border border-blue-200">
+                        {activeReport.driverReply}
+                      </p>
+                    </div>
+                  )}
+
                   <div>
                     <label
                       htmlFor="admin-report-status"
@@ -955,29 +1203,41 @@ export const AdminPortal: React.FC = () => {
           <div className="space-y-6">
             {/* KPI Summary Row */}
             {analytics && (
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+              <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
                   <p className="text-xs text-slate-500">Total Reports</p>
                   <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
                     {analytics.totalReports}
                   </p>
                 </div>
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
                   <p className="text-xs text-slate-500">Avg. Overcharge</p>
                   <p className="text-2xl font-bold font-mono tabular-nums text-red-700 mt-1">
                     {formatPhp(analytics.averageOvercharge)}
                   </p>
                 </div>
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
-                  <p className="text-xs text-slate-500">Verified Students</p>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                  <p className="text-xs text-slate-500">Approved Students</p>
                   <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
                     {analytics.verifiedStudents}
                   </p>
                 </div>
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
-                  <p className="text-xs text-slate-500">Pending Verifications</p>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                  <p className="text-xs text-slate-500">Pending Students</p>
                   <p className="text-2xl font-bold font-mono tabular-nums text-amber-700 mt-1">
                     {analytics.pendingStudents}
+                  </p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                  <p className="text-xs text-slate-500">Approved Drivers</p>
+                  <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
+                    {analytics.verifiedDrivers ?? 0}
+                  </p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                  <p className="text-xs text-slate-500">Pending Drivers</p>
+                  <p className="text-2xl font-bold font-mono tabular-nums text-amber-700 mt-1">
+                    {analytics.pendingDrivers ?? 0}
                   </p>
                 </div>
               </div>

@@ -1,4 +1,5 @@
 import type {
+  DriverProfile,
   FareDisputeReport,
   FareRules,
   FreedomWallPost,
@@ -7,17 +8,42 @@ import type {
   StudentProfile,
   TripRecord,
 } from '../types';
+import { hashPassword, verifyPasswordHash } from './authCrypto';
 import { DEFAULT_FARE_RULES } from './bulanData';
+import {
+  createCloudWallPost,
+  createCloudWallReply,
+  deleteCloudReport,
+  deleteCloudTrip,
+  deleteCloudWallPost,
+  deleteCloudWallReply,
+  fetchCloudDriverReports,
+  fetchCloudFareRules,
+  fetchCloudFreedomWall,
+  fetchMyCloudDriver,
+  fetchMyCloudReports,
+  fetchMyCloudStudent,
+  fetchMyCloudTrips,
+  isCloudSyncReady,
+  registerCloudDriver,
+  registerCloudStudent,
+  replyToCloudReportAsDriver,
+  saveCloudTrip,
+  submitCloudReport,
+} from './cloudStore';
 
 const KEYS = {
   STUDENT: 'biyaheko_student_profile_v1',
   STUDENT_META: 'biyaheko_student_meta_v1',
+  DRIVER: 'biyaheko_driver_profile_v1',
+  DRIVER_REPORTS: 'biyaheko_driver_reports_v1',
   TRIPS: 'biyaheko_trips_v1',
   REPORTS: 'biyaheko_reports_v1',
   FREEDOM_WALL: 'biyaheko_freedom_wall_v1',
   FARE_RULES: 'biyaheko_fare_rules_v1',
   SYNC_QUEUE: 'biyaheko_sync_queue_v1',
   DEVICE_STUDENT_ID: 'biyaheko_device_student_id_v1',
+  DEVICE_DRIVER_ID: 'biyaheko_device_driver_id_v1',
 };
 
 const IDB_NAME = 'biyaheko_idb_v1';
@@ -94,6 +120,7 @@ export interface SyncQueueItem {
   id: string;
   type:
     | 'register_student'
+    | 'register_driver'
     | 'save_trip'
     | 'submit_report'
     | 'create_wall_post'
@@ -133,6 +160,18 @@ export function getOrCreateDeviceStudentId(): string {
   }
 }
 
+export function getOrCreateDeviceDriverId(): string {
+  try {
+    const existing = localStorage.getItem(KEYS.DEVICE_DRIVER_ID);
+    if (existing) return existing;
+    const generated = `drv-${crypto.randomUUID()}`;
+    localStorage.setItem(KEYS.DEVICE_DRIVER_ID, generated);
+    return generated;
+  } catch {
+    return `drv-${crypto.randomUUID()}`;
+  }
+}
+
 export function getLocalStudent(): StudentProfile | null {
   return (
     readJson<StudentProfile | null>(KEYS.STUDENT, null) ||
@@ -147,12 +186,10 @@ export function saveLocalStudent(student: StudentProfile): void {
     // Ignore storage errors
   }
 
-  // Persist full profile + ID images in IndexedDB (never overwrite full images with compact placeholder)
   if (student.idFrontImage !== '__idb__' && student.idBackImage !== '__idb__') {
     void idbSet(KEYS.STUDENT, student);
   }
 
-  // Save compact metadata backup in localStorage so verified state is never lost on quota limits
   const compact: StudentProfile = {
     ...student,
     idFrontImage: student.idFrontImage ? '__idb__' : '',
@@ -170,7 +207,10 @@ export async function hydrateLocalStudent(): Promise<StudentProfile | null> {
   const local = getLocalStudent();
   const idbStudent = await idbGet<StudentProfile>(KEYS.STUDENT);
 
-  if (idbStudent && (!local || local.idFrontImage === '__idb__' || idbStudent.updatedAt >= local.updatedAt)) {
+  if (
+    idbStudent &&
+    (!local || local.idFrontImage === '__idb__' || idbStudent.updatedAt >= local.updatedAt)
+  ) {
     saveLocalStudent(idbStudent);
     return idbStudent;
   }
@@ -194,6 +234,38 @@ export function clearLocalAccount(): void {
   if (navigator.onLine) {
     void fetch('/api/students/logout', { method: 'POST' }).catch(() => undefined);
   }
+}
+
+export function getLocalDriver(): DriverProfile | null {
+  return readJson<DriverProfile | null>(KEYS.DRIVER, null);
+}
+
+export function saveLocalDriver(driver: DriverProfile): void {
+  try {
+    localStorage.setItem(KEYS.DEVICE_DRIVER_ID, driver.id);
+  } catch {
+    // Ignore
+  }
+  writeJson(KEYS.DRIVER, driver);
+}
+
+export function clearLocalDriver(): void {
+  try {
+    localStorage.removeItem(KEYS.DRIVER);
+    localStorage.removeItem(KEYS.DRIVER_REPORTS);
+    const nextId = `drv-${crypto.randomUUID()}`;
+    localStorage.setItem(KEYS.DEVICE_DRIVER_ID, nextId);
+  } catch {
+    // Ignore
+  }
+}
+
+export function getLocalDriverReports(): FareDisputeReport[] {
+  return readJson<FareDisputeReport[]>(KEYS.DRIVER_REPORTS, []);
+}
+
+export function saveLocalDriverReports(reports: FareDisputeReport[]): void {
+  writeJson(KEYS.DRIVER_REPORTS, reports);
 }
 
 export function getLocalTrips(): TripRecord[] {
@@ -248,8 +320,21 @@ function isJsonResponse(res: Response): boolean {
 }
 
 export async function fetchAndCacheFareRules(): Promise<FareRules> {
+  if (!navigator.onLine) return getLocalFareRules();
+
+  if (isCloudSyncReady()) {
+    try {
+      const cloudRules = await fetchCloudFareRules();
+      if (cloudRules) {
+        saveLocalFareRules(cloudRules);
+        return cloudRules;
+      }
+    } catch {
+      // Fallback to Express API
+    }
+  }
+
   try {
-    if (!navigator.onLine) return getLocalFareRules();
     const res = await fetch('/api/fare-rules');
     if (!res.ok || !isJsonResponse(res)) return getLocalFareRules();
     const rules = (await res.json()) as FareRules;
@@ -260,84 +345,456 @@ export async function fetchAndCacheFareRules(): Promise<FareRules> {
   }
 }
 
+export interface StudentRegistrationPayload
+  extends Omit<StudentProfile, 'verificationStatus' | 'createdAt' | 'updatedAt' | 'passwordHash'> {
+  password: string;
+  confirmPassword: string;
+}
+
 export async function registerStudentOfflineFirst(
-  input: Omit<StudentProfile, 'verificationStatus' | 'createdAt' | 'updatedAt'>
+  input: StudentRegistrationPayload
 ): Promise<{ student: StudentProfile; synced: boolean }> {
   const existing = (await hydrateLocalStudent()) || getLocalStudent();
-  const now = new Date().toISOString();
-  const resolvedFront =
-    input.idFrontImage && input.idFrontImage !== '__idb__'
-      ? input.idFrontImage
-      : existing?.idFrontImage && existing.idFrontImage !== '__idb__'
-      ? existing.idFrontImage
-      : '';
-  const resolvedBack =
-    input.idBackImage && input.idBackImage !== '__idb__'
-      ? input.idBackImage
-      : existing?.idBackImage && existing.idBackImage !== '__idb__'
-      ? existing.idBackImage
-      : '';
+  if (existing && existing.id === input.id && existing.studentNumber === input.studentNumber) {
+    throw new Error('Saved student account details cannot be edited after registration.');
+  }
 
-  const optimistic: StudentProfile = {
-    ...input,
-    idFrontImage: resolvedFront || input.idFrontImage,
-    idBackImage: resolvedBack || input.idBackImage,
-    verificationStatus: 'verified',
-    verificationNote:
-      existing?.verificationStatus === 'verified' && existing.verificationNote
-        ? existing.verificationNote
-        : 'Verified automatically upon submission of front and back Bulan school ID.',
-    createdAt: existing?.id === input.id ? existing.createdAt : now,
+  if (!input.password || input.password.length < 6) {
+    throw new Error('Please enter a password of at least 6 characters.');
+  }
+  if (input.password !== input.confirmPassword) {
+    throw new Error('Password and Confirm Password do not match.');
+  }
+  if (!input.idFrontImage || input.idFrontImage === '__idb__') {
+    throw new Error('Please upload the FRONT of your Bulan School ID.');
+  }
+  if (!input.idBackImage || input.idBackImage === '__idb__') {
+    throw new Error('Please upload the BACK of your Bulan School ID.');
+  }
+
+  const now = new Date().toISOString();
+  const passwordHash = await hashPassword(input.password);
+
+  const studentBase: StudentProfile = {
+    id: input.id,
+    studentNumber: input.studentNumber.trim(),
+    fullName: input.fullName.trim(),
+    email: input.email.trim(),
+    address: input.address?.trim() || '',
+    contactNumber: input.contactNumber?.trim() || '',
+    schoolName: input.schoolName.trim(),
+    educationLevel: input.educationLevel,
+    gradeOrYear: input.gradeOrYear.trim(),
+    track: input.track?.trim() || '',
+    idFrontImage: input.idFrontImage,
+    idBackImage: input.idBackImage,
+    consentAccepted: input.consentAccepted,
+    passwordHash,
+    verificationStatus: 'pending',
+    verificationNote: 'Awaiting administrator review of front and back Bulan school ID.',
+    createdAt: now,
     updatedAt: now,
     pendingSync: true,
   };
-  saveLocalStudent(optimistic);
+  saveLocalStudent(studentBase);
+
+  const serverPayload = {
+    ...studentBase,
+    password: input.password,
+    confirmPassword: input.confirmPassword,
+  };
 
   if (!navigator.onLine) {
     enqueueAction({
-      id: `student-${optimistic.id}`,
+      id: `student-${studentBase.id}`,
       type: 'register_student',
-      payload: optimistic,
+      payload: serverPayload,
       queuedAt: now,
     });
-    return { student: optimistic, synced: false };
+    return { student: studentBase, synced: false };
   }
+
+  let syncedStudent: StudentProfile | null = null;
+  let synced = false;
 
   try {
     const res = await fetch('/api/students', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(optimistic),
+      body: JSON.stringify(serverPayload),
     });
-    if (!isJsonResponse(res)) {
-      enqueueAction({
-        id: `student-${optimistic.id}`,
-        type: 'register_student',
-        payload: optimistic,
-        queuedAt: now,
-      });
-      return { student: optimistic, synced: false };
+    if (isJsonResponse(res)) {
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Failed to register student.');
+      }
+      const saved = (await res.json()) as StudentProfile;
+      syncedStudent = { ...saved, passwordHash, pendingSync: false };
+      synced = true;
     }
-    if (!res.ok) {
-      const errData = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(errData.error || 'Failed to register student.');
-    }
-    const saved = (await res.json()) as StudentProfile;
-    saveLocalStudent({ ...saved, pendingSync: false });
-    return { student: { ...saved, pendingSync: false }, synced: true };
   } catch (err) {
-    // Only queue if network failed, rethrow validation errors
-    if (err instanceof TypeError) {
-      enqueueAction({
-        id: `student-${optimistic.id}`,
-        type: 'register_student',
-        payload: optimistic,
-        queuedAt: now,
-      });
-      return { student: optimistic, synced: false };
+    if (!(err instanceof TypeError)) {
+      throw err;
     }
-    throw err;
   }
+
+  if (isCloudSyncReady()) {
+    try {
+      const cloudSaved = await registerCloudStudent(syncedStudent || studentBase, passwordHash);
+      syncedStudent = { ...(syncedStudent || studentBase), ...cloudSaved, pendingSync: false };
+      synced = true;
+    } catch {
+      // Non-fatal if Express succeeded or if offline queue handles retry
+    }
+  }
+
+  if (syncedStudent && synced) {
+    saveLocalStudent(syncedStudent);
+    return { student: syncedStudent, synced: true };
+  }
+
+  enqueueAction({
+    id: `student-${studentBase.id}`,
+    type: 'register_student',
+    payload: serverPayload,
+    queuedAt: now,
+  });
+  return { student: studentBase, synced: false };
+}
+
+export async function loginStudentOfflineFirst(input: {
+  studentNumber: string;
+  password: string;
+}): Promise<StudentProfile> {
+  const num = input.studentNumber.trim();
+  const pw = input.password;
+  if (!num || !pw) {
+    throw new Error('Please enter both your School ID Number and password.');
+  }
+
+  if (navigator.onLine) {
+    try {
+      const res = await fetch('/api/students/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ studentNumber: num, password: pw }),
+      });
+      if (isJsonResponse(res)) {
+        const data = (await res.json().catch(() => ({}))) as StudentProfile & { error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || 'Invalid School ID Number or password.');
+        }
+        const passwordHash = await hashPassword(pw);
+        const restored: StudentProfile = { ...data, passwordHash, pendingSync: false };
+        saveLocalStudent(restored);
+        return restored;
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+    }
+
+    if (isCloudSyncReady()) {
+      const cloudStudent = await fetchMyCloudStudent();
+      if (
+        cloudStudent &&
+        cloudStudent.studentNumber.trim().toLowerCase() === num.toLowerCase() &&
+        cloudStudent.passwordHash &&
+        (await verifyPasswordHash(pw, cloudStudent.passwordHash))
+      ) {
+        saveLocalStudent(cloudStudent);
+        return cloudStudent;
+      }
+    }
+  }
+
+  const local = (await hydrateLocalStudent()) || getLocalStudent();
+  if (
+    local &&
+    local.studentNumber.trim().toLowerCase() === num.toLowerCase() &&
+    local.passwordHash &&
+    (await verifyPasswordHash(pw, local.passwordHash))
+  ) {
+    return local;
+  }
+
+  throw new Error('Invalid School ID Number or password.');
+}
+
+export interface DriverRegistrationPayload {
+  id: string;
+  fullName: string;
+  plateNumber: string;
+  todaName: string;
+  licenseNumber: string;
+  contactNumber: string;
+  password: string;
+  confirmPassword: string;
+  consentAccepted: boolean;
+}
+
+export async function registerDriverOfflineFirst(
+  input: DriverRegistrationPayload
+): Promise<{ driver: DriverProfile; synced: boolean }> {
+  if (!input.fullName.trim() || !input.plateNumber.trim()) {
+    throw new Error('Driver full name and tricycle plate number are required.');
+  }
+  if (!input.password || input.password.length < 6) {
+    throw new Error('Please enter a password of at least 6 characters.');
+  }
+  if (input.password !== input.confirmPassword) {
+    throw new Error('Password and Confirm Password do not match.');
+  }
+  if (!input.consentAccepted) {
+    throw new Error('Data Privacy Act of 2012 consent is required.');
+  }
+
+  const now = new Date().toISOString();
+  const passwordHash = await hashPassword(input.password);
+  const driverBase: DriverProfile = {
+    id: input.id,
+    fullName: input.fullName.trim(),
+    plateNumber: input.plateNumber.trim().toUpperCase(),
+    todaName: input.todaName.trim(),
+    licenseNumber: input.licenseNumber.trim(),
+    contactNumber: input.contactNumber.trim(),
+    consentAccepted: true,
+    passwordHash,
+    verificationStatus: 'pending',
+    verificationNote: 'Awaiting administrator verification.',
+    createdAt: now,
+    updatedAt: now,
+    pendingSync: true,
+  };
+  saveLocalDriver(driverBase);
+
+  const serverPayload = {
+    ...driverBase,
+    password: input.password,
+    confirmPassword: input.confirmPassword,
+  };
+
+  if (!navigator.onLine) {
+    enqueueAction({
+      id: `driver-${driverBase.id}`,
+      type: 'register_driver',
+      payload: serverPayload,
+      queuedAt: now,
+    });
+    return { driver: driverBase, synced: false };
+  }
+
+  let syncedDriver: DriverProfile | null = null;
+  let synced = false;
+
+  try {
+    const res = await fetch('/api/drivers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(serverPayload),
+    });
+    if (isJsonResponse(res)) {
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Failed to register driver.');
+      }
+      const saved = (await res.json()) as DriverProfile;
+      syncedDriver = { ...saved, passwordHash, pendingSync: false };
+      synced = true;
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
+  }
+
+  if (isCloudSyncReady()) {
+    try {
+      const cloudSaved = await registerCloudDriver(syncedDriver || driverBase, passwordHash);
+      syncedDriver = { ...(syncedDriver || driverBase), ...cloudSaved, pendingSync: false };
+      synced = true;
+    } catch {
+      // Optional cloud sync fallback
+    }
+  }
+
+  if (syncedDriver && synced) {
+    saveLocalDriver(syncedDriver);
+    return { driver: syncedDriver, synced: true };
+  }
+
+  enqueueAction({
+    id: `driver-${driverBase.id}`,
+    type: 'register_driver',
+    payload: serverPayload,
+    queuedAt: now,
+  });
+  return { driver: driverBase, synced: false };
+}
+
+export async function loginDriverOfflineFirst(input: {
+  plateNumber: string;
+  password: string;
+}): Promise<DriverProfile> {
+  const plate = input.plateNumber.trim().toUpperCase();
+  const pw = input.password;
+  if (!plate || !pw) {
+    throw new Error('Please enter both your tricycle plate number and password.');
+  }
+
+  if (navigator.onLine) {
+    try {
+      const res = await fetch('/api/drivers/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plateNumber: plate, password: pw }),
+      });
+      if (isJsonResponse(res)) {
+        const data = (await res.json().catch(() => ({}))) as DriverProfile & { error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || 'Invalid tricycle plate number or password.');
+        }
+        const passwordHash = await hashPassword(pw);
+        const restored: DriverProfile = { ...data, passwordHash, pendingSync: false };
+        saveLocalDriver(restored);
+        return restored;
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+    }
+
+    if (isCloudSyncReady()) {
+      const cloudDriver = await fetchMyCloudDriver();
+      if (
+        cloudDriver &&
+        cloudDriver.plateNumber.trim().toUpperCase() === plate &&
+        cloudDriver.passwordHash &&
+        (await verifyPasswordHash(pw, cloudDriver.passwordHash))
+      ) {
+        saveLocalDriver(cloudDriver);
+        return cloudDriver;
+      }
+    }
+  }
+
+  const local = getLocalDriver();
+  if (
+    local &&
+    local.plateNumber.trim().toUpperCase() === plate &&
+    local.passwordHash &&
+    (await verifyPasswordHash(pw, local.passwordHash))
+  ) {
+    return local;
+  }
+
+  throw new Error('Invalid tricycle plate number or password.');
+}
+
+export async function refreshDriverProfile(driver: DriverProfile): Promise<DriverProfile> {
+  if (!navigator.onLine) return driver;
+  if (isCloudSyncReady()) {
+    try {
+      const cloud = await fetchMyCloudDriver();
+      if (cloud) {
+        const merged = { ...driver, ...cloud, passwordHash: driver.passwordHash };
+        saveLocalDriver(merged);
+        return merged;
+      }
+    } catch {
+      // Fallback to Express
+    }
+  }
+  try {
+    const res = await fetch(`/api/drivers/${encodeURIComponent(driver.id)}`);
+    if (res.ok && isJsonResponse(res)) {
+      const remote = (await res.json()) as DriverProfile;
+      const merged = { ...driver, ...remote, passwordHash: driver.passwordHash, pendingSync: false };
+      saveLocalDriver(merged);
+      return merged;
+    }
+  } catch {
+    // Keep cached driver
+  }
+  return driver;
+}
+
+export async function fetchDriverReportsOfflineFirst(
+  driver: DriverProfile
+): Promise<FareDisputeReport[]> {
+  if (driver.verificationStatus !== 'verified') {
+    saveLocalDriverReports([]);
+    return [];
+  }
+  if (!navigator.onLine) return getLocalDriverReports();
+
+  if (isCloudSyncReady()) {
+    try {
+      const cloudReps = await fetchCloudDriverReports(driver.plateNumber);
+      if (cloudReps.length > 0) {
+        saveLocalDriverReports(cloudReps);
+        return cloudReps;
+      }
+    } catch {
+      // Fallback to Express
+    }
+  }
+
+  try {
+    const res = await fetch(`/api/drivers/${encodeURIComponent(driver.id)}/reports`);
+    if (res.ok && isJsonResponse(res)) {
+      const rows = (await res.json()) as FareDisputeReport[];
+      saveLocalDriverReports(rows);
+      return rows;
+    }
+  } catch {
+    // Keep local
+  }
+  return getLocalDriverReports();
+}
+
+export async function replyToReportAsDriverOfflineFirst(input: {
+  driver: DriverProfile;
+  reportId: string;
+  driverReply: string;
+}): Promise<FareDisputeReport[]> {
+  const replyText = input.driverReply.trim();
+  if (!replyText) throw new Error('Please write your explanation before sending.');
+  if (input.driver.verificationStatus !== 'verified') {
+    throw new Error('Only approved drivers can reply to fare reports.');
+  }
+
+  let updatedReport: FareDisputeReport | null = null;
+  if (navigator.onLine) {
+    try {
+      const res = await fetch(
+        `/api/drivers/reports/${encodeURIComponent(input.reportId)}/reply`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ driverId: input.driver.id, driverReply: replyText }),
+        }
+      );
+      if (isJsonResponse(res)) {
+        if (!res.ok) {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errData.error || 'Could not send driver reply.');
+        }
+        updatedReport = (await res.json()) as FareDisputeReport;
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+    }
+
+    if (isCloudSyncReady()) {
+      await replyToCloudReportAsDriver(input.reportId, replyText);
+    }
+  }
+
+  const now = new Date().toISOString();
+  const next = getLocalDriverReports().map((r) =>
+    r.id === input.reportId
+      ? updatedReport || { ...r, driverReply: replyText, driverRepliedAt: now, updatedAt: now }
+      : r
+  );
+  saveLocalDriverReports(next);
+  return next;
 }
 
 export async function saveTripOfflineFirst(
@@ -358,41 +815,94 @@ export async function saveTripOfflineFirst(
     return { trips: updatedLocal, synced: false };
   }
 
+  let synced = false;
+  let savedTrip = localTrip;
+
   try {
     const res = await fetch('/api/trips', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(trip),
     });
-    if (!res.ok || !isJsonResponse(res)) throw new Error('Trip save failed');
-    const saved = (await res.json()) as TripRecord;
-    const syncedList = [
-      { ...saved, pendingSync: false },
-      ...existing.filter((t) => t.id !== trip.id),
-    ].slice(0, 50);
+    if (isJsonResponse(res)) {
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        saveLocalTrips(existing);
+        throw new Error(errData.error || 'Only approved students can save trips.');
+      }
+      savedTrip = { ...((await res.json()) as TripRecord), pendingSync: false };
+      synced = true;
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
+  }
+
+  if (isCloudSyncReady()) {
+    try {
+      const cloudSaved = await saveCloudTrip(trip);
+      savedTrip = { ...savedTrip, ...cloudSaved, pendingSync: false };
+      synced = true;
+    } catch {
+      // Cloud sync optional if Express saved
+    }
+  }
+
+  if (synced) {
+    const syncedList = [savedTrip, ...existing.filter((t) => t.id !== trip.id)].slice(0, 50);
     saveLocalTrips(syncedList);
     return { trips: syncedList, synced: true };
-  } catch {
-    enqueueAction({
-      id: `trip-${trip.id}`,
-      type: 'save_trip',
-      payload: localTrip,
-      queuedAt: new Date().toISOString(),
-    });
-    return { trips: updatedLocal, synced: false };
   }
+
+  enqueueAction({
+    id: `trip-${trip.id}`,
+    type: 'save_trip',
+    payload: localTrip,
+    queuedAt: new Date().toISOString(),
+  });
+  return { trips: updatedLocal, synced: false };
+}
+
+export async function deleteTripOfflineFirst(
+  tripId: string,
+  studentId: string
+): Promise<TripRecord[]> {
+  const existing = getLocalTrips();
+  if (navigator.onLine) {
+    try {
+      const res = await fetch(
+        `/api/trips/${encodeURIComponent(tripId)}?studentId=${encodeURIComponent(studentId)}`,
+        { method: 'DELETE' }
+      );
+      if (isJsonResponse(res) && !res.ok && res.status !== 404) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Could not delete trip.');
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+    }
+
+    if (isCloudSyncReady()) {
+      await deleteCloudTrip(tripId).catch(() => undefined);
+    }
+  }
+  const next = existing.filter((t) => t.id !== tripId);
+  saveLocalTrips(next);
+  setSyncQueue(getSyncQueue().filter((q) => q.id !== `trip-${tripId}`));
+  return next;
 }
 
 export async function submitReportOfflineFirst(
   reportInput: Omit<
     FareDisputeReport,
-    'status' | 'adminResponse' | 'respondedAt' | 'createdAt' | 'updatedAt'
+    'status' | 'adminResponse' | 'respondedAt' | 'createdAt' | 'updatedAt' | 'driverReply' | 'driverRepliedAt'
   >
 ): Promise<{ reports: FareDisputeReport[]; synced: boolean }> {
   const now = new Date().toISOString();
   const optimistic: FareDisputeReport = {
     ...reportInput,
     status: 'Submitted',
+    driverReply: '',
+    driverRepliedAt: null,
     adminResponse: '',
     respondedAt: null,
     createdAt: now,
@@ -413,53 +923,99 @@ export async function submitReportOfflineFirst(
     return { reports: updatedLocal, synced: false };
   }
 
+  let synced = false;
+  let savedReport = optimistic;
+
   try {
     const res = await fetch('/api/reports', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(optimistic),
     });
-    if (!isJsonResponse(res)) {
-      enqueueAction({
-        id: `report-${optimistic.id}`,
-        type: 'submit_report',
-        payload: optimistic,
-        queuedAt: now,
-      });
-      return { reports: updatedLocal, synced: false };
+    if (isJsonResponse(res)) {
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        saveLocalReports(existing);
+        throw new Error(errData.error || 'Could not submit fare dispute report.');
+      }
+      savedReport = { ...((await res.json()) as FareDisputeReport), pendingSync: false };
+      synced = true;
     }
-    if (!res.ok) {
-      const errData = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(errData.error || 'Could not submit fare dispute report.');
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
+  }
+
+  if (isCloudSyncReady()) {
+    try {
+      const cloudSaved = await submitCloudReport(optimistic);
+      savedReport = { ...savedReport, ...cloudSaved, pendingSync: false };
+      synced = true;
+    } catch {
+      // Optional cloud sync
     }
-    const saved = (await res.json()) as FareDisputeReport;
-    const syncedList = [
-      { ...saved, pendingSync: false },
-      ...existing.filter((r) => r.id !== optimistic.id),
-    ];
+  }
+
+  if (synced) {
+    const syncedList = [savedReport, ...existing.filter((r) => r.id !== optimistic.id)];
     saveLocalReports(syncedList);
     return { reports: syncedList, synced: true };
-  } catch (err) {
-    if (err instanceof TypeError) {
-      enqueueAction({
-        id: `report-${optimistic.id}`,
-        type: 'submit_report',
-        payload: optimistic,
-        queuedAt: now,
-      });
-      return { reports: updatedLocal, synced: false };
-    }
-    throw err;
   }
+
+  enqueueAction({
+    id: `report-${optimistic.id}`,
+    type: 'submit_report',
+    payload: optimistic,
+    queuedAt: now,
+  });
+  return { reports: updatedLocal, synced: false };
+}
+
+export async function deleteReportOfflineFirst(
+  reportId: string,
+  studentId: string
+): Promise<FareDisputeReport[]> {
+  const existing = getLocalReports();
+  const target = existing.find((r) => r.id === reportId);
+  if (target && target.status !== 'Submitted') {
+    throw new Error('Only unhandled reports (status: Submitted) can be deleted.');
+  }
+
+  if (navigator.onLine) {
+    try {
+      const res = await fetch(
+        `/api/reports/${encodeURIComponent(reportId)}?studentId=${encodeURIComponent(studentId)}`,
+        { method: 'DELETE' }
+      );
+      if (isJsonResponse(res) && !res.ok && res.status !== 404) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Could not delete report.');
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+    }
+
+    if (isCloudSyncReady()) {
+      await deleteCloudReport(reportId).catch(() => undefined);
+    }
+  }
+
+  const next = existing.filter((r) => r.id !== reportId);
+  saveLocalReports(next);
+  setSyncQueue(getSyncQueue().filter((q) => q.id !== `report-${reportId}`));
+  return next;
 }
 
 export async function lookupVerifiedStudentByNumber(
-  studentNumber: string
+  studentNumber: string,
+  password = ''
 ): Promise<StudentProfile> {
+  if (password) {
+    return loginStudentOfflineFirst({ studentNumber, password });
+  }
   const res = await fetch('/api/students/lookup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ studentNumber: studentNumber.trim() }),
+    body: JSON.stringify({ studentNumber: studentNumber.trim(), password }),
   });
   if (!isJsonResponse(res)) {
     const local = (await hydrateLocalStudent()) || getLocalStudent();
@@ -473,7 +1029,7 @@ export async function lookupVerifiedStudentByNumber(
   }
   const data = (await res.json().catch(() => ({}))) as StudentProfile & { error?: string };
   if (!res.ok) {
-    throw new Error(data.error || 'No verified account found for that School ID Number.');
+    throw new Error(data.error || 'No existing account found for that School ID Number.');
   }
   const restored: StudentProfile = { ...data, pendingSync: false };
   saveLocalStudent(restored);
@@ -481,8 +1037,21 @@ export async function lookupVerifiedStudentByNumber(
 }
 
 export async function fetchAndCacheFreedomWall(): Promise<FreedomWallPost[]> {
+  if (!navigator.onLine) return getLocalFreedomWall();
+
+  if (isCloudSyncReady()) {
+    try {
+      const cloudPosts = await fetchCloudFreedomWall();
+      if (cloudPosts.length > 0) {
+        saveLocalFreedomWall(cloudPosts);
+        return cloudPosts;
+      }
+    } catch {
+      // Fallback to Express
+    }
+  }
+
   try {
-    if (!navigator.onLine) return getLocalFreedomWall();
     const res = await fetch('/api/freedom-wall');
     if (!res.ok || !isJsonResponse(res)) return getLocalFreedomWall();
     const posts = (await res.json()) as FreedomWallPost[];
@@ -493,19 +1062,42 @@ export async function fetchAndCacheFreedomWall(): Promise<FreedomWallPost[]> {
   }
 }
 
+function getWallAuthorMeta(author: StudentProfile | DriverProfile): {
+  id: string;
+  fullName: string;
+  schoolOrToda: string;
+  verified: boolean;
+} {
+  if ('studentNumber' in author) {
+    return {
+      id: author.id,
+      fullName: author.fullName,
+      schoolOrToda: author.schoolName,
+      verified: author.verificationStatus === 'verified',
+    };
+  }
+  return {
+    id: author.id,
+    fullName: author.fullName,
+    schoolOrToda: `Tricycle Driver${author.todaName ? ` · ${author.todaName}` : ` · ${author.plateNumber}`}`,
+    verified: author.verificationStatus === 'verified',
+  };
+}
+
 export async function createWallPostOfflineFirst(input: {
-  student: StudentProfile;
+  student: StudentProfile | DriverProfile;
   topic: FreedomWallTopic;
   content: string;
   isAnonymous: boolean;
 }): Promise<{ posts: FreedomWallPost[]; synced: boolean }> {
   const now = new Date().toISOString();
+  const meta = getWallAuthorMeta(input.student);
   const optimistic: FreedomWallPost = {
     id: `wall-${crypto.randomUUID()}`,
-    studentId: input.student.id,
-    authorName: input.isAnonymous ? 'Bulan Student' : input.student.fullName,
-    authorSchool: input.student.schoolName,
-    authorVerified: input.student.verificationStatus === 'verified',
+    studentId: meta.id,
+    authorName: input.isAnonymous ? 'Bulan Commuter' : meta.fullName,
+    authorSchool: meta.schoolOrToda,
+    authorVerified: meta.verified,
     topic: input.topic,
     content: input.content,
     isAnonymous: input.isAnonymous,
@@ -520,7 +1112,7 @@ export async function createWallPostOfflineFirst(input: {
 
   const payload = {
     id: optimistic.id,
-    studentId: input.student.id,
+    studentId: meta.id,
     topic: input.topic,
     content: input.content,
     isAnonymous: input.isAnonymous,
@@ -537,61 +1129,68 @@ export async function createWallPostOfflineFirst(input: {
     return { posts: updatedLocal, synced: false };
   }
 
+  let synced = false;
+  let savedPost = optimistic;
+
   try {
     const res = await fetch('/api/freedom-wall/posts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!isJsonResponse(res)) {
-      enqueueAction({
-        id: `wall-post-${optimistic.id}`,
-        type: 'create_wall_post',
-        payload,
-        queuedAt: now,
-      });
-      return { posts: updatedLocal, synced: false };
+    if (isJsonResponse(res)) {
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        saveLocalFreedomWall(existing);
+        throw new Error(errData.error || 'Could not post to the Freedom Wall.');
+      }
+      savedPost = { ...((await res.json()) as FreedomWallPost), pendingSync: false };
+      synced = true;
     }
-    if (!res.ok) {
-      const errData = (await res.json().catch(() => ({}))) as { error?: string };
-      saveLocalFreedomWall(existing);
-      throw new Error(errData.error || 'Could not post to the Freedom Wall.');
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
+  }
+
+  if (isCloudSyncReady()) {
+    try {
+      const cloudSaved = await createCloudWallPost(optimistic);
+      savedPost = { ...savedPost, ...cloudSaved, pendingSync: false };
+      synced = true;
+    } catch {
+      // Non-fatal fallback
     }
-    const saved = (await res.json()) as FreedomWallPost;
-    const syncedList = [
-      { ...saved, pendingSync: false },
-      ...existing.filter((p) => p.id !== saved.id),
-    ];
+  }
+
+  if (synced) {
+    const syncedList = [savedPost, ...existing.filter((p) => p.id !== savedPost.id)];
     saveLocalFreedomWall(syncedList);
     return { posts: syncedList, synced: true };
-  } catch (err) {
-    if (err instanceof TypeError) {
-      enqueueAction({
-        id: `wall-post-${optimistic.id}`,
-        type: 'create_wall_post',
-        payload,
-        queuedAt: now,
-      });
-      return { posts: updatedLocal, synced: false };
-    }
-    throw err;
   }
+
+  enqueueAction({
+    id: `wall-post-${optimistic.id}`,
+    type: 'create_wall_post',
+    payload,
+    queuedAt: now,
+  });
+  return { posts: updatedLocal, synced: false };
 }
 
 export async function replyWallPostOfflineFirst(input: {
-  student: StudentProfile;
+  student: StudentProfile | DriverProfile;
   postId: string;
   content: string;
   isAnonymous: boolean;
 }): Promise<{ posts: FreedomWallPost[]; synced: boolean }> {
   const now = new Date().toISOString();
+  const meta = getWallAuthorMeta(input.student);
   const optimisticReply: FreedomWallReply = {
     id: `wrep-${crypto.randomUUID()}`,
     postId: input.postId,
-    studentId: input.student.id,
-    authorName: input.isAnonymous ? 'Bulan Student' : input.student.fullName,
-    authorSchool: input.student.schoolName,
-    authorVerified: input.student.verificationStatus === 'verified',
+    studentId: meta.id,
+    authorName: input.isAnonymous ? 'Bulan Commuter' : meta.fullName,
+    authorSchool: meta.schoolOrToda,
+    authorVerified: meta.verified,
     content: input.content,
     isAnonymous: input.isAnonymous,
     createdAt: now,
@@ -609,7 +1208,7 @@ export async function replyWallPostOfflineFirst(input: {
   const payload = {
     id: optimisticReply.id,
     postId: input.postId,
-    studentId: input.student.id,
+    studentId: meta.id,
     content: input.content,
     isAnonymous: input.isAnonymous,
     createdAt: now,
@@ -625,6 +1224,9 @@ export async function replyWallPostOfflineFirst(input: {
     return { posts: updatedLocal, synced: false };
   }
 
+  let synced = false;
+  let savedReply = optimisticReply;
+
   try {
     const res = await fetch(
       `/api/freedom-wall/posts/${encodeURIComponent(input.postId)}/replies`,
@@ -634,64 +1236,73 @@ export async function replyWallPostOfflineFirst(input: {
         body: JSON.stringify(payload),
       }
     );
-    if (!isJsonResponse(res)) {
-      enqueueAction({
-        id: `wall-reply-${optimisticReply.id}`,
-        type: 'reply_wall_post',
-        payload,
-        queuedAt: now,
-      });
-      return { posts: updatedLocal, synced: false };
+    if (isJsonResponse(res)) {
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        saveLocalFreedomWall(existing);
+        throw new Error(errData.error || 'Could not send reply.');
+      }
+      savedReply = { ...((await res.json()) as FreedomWallReply), pendingSync: false };
+      synced = true;
     }
-    if (!res.ok) {
-      const errData = (await res.json().catch(() => ({}))) as { error?: string };
-      saveLocalFreedomWall(existing);
-      throw new Error(errData.error || 'Could not send reply.');
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
+  }
+
+  if (isCloudSyncReady()) {
+    try {
+      const cloudReply = await createCloudWallReply(optimisticReply);
+      savedReply = { ...savedReply, ...cloudReply, pendingSync: false };
+      synced = true;
+    } catch {
+      // Optional cloud sync
     }
-    const savedReply = (await res.json()) as FreedomWallReply;
+  }
+
+  if (synced) {
     const syncedList = existing.map((post) =>
       post.id === input.postId
         ? {
             ...post,
-            replies: [
-              ...post.replies.filter((r) => r.id !== savedReply.id),
-              { ...savedReply, pendingSync: false },
-            ],
+            replies: [...post.replies.filter((r) => r.id !== savedReply.id), savedReply],
           }
         : post
     );
     saveLocalFreedomWall(syncedList);
     return { posts: syncedList, synced: true };
-  } catch (err) {
-    if (err instanceof TypeError) {
-      enqueueAction({
-        id: `wall-reply-${optimisticReply.id}`,
-        type: 'reply_wall_post',
-        payload,
-        queuedAt: now,
-      });
-      return { posts: updatedLocal, synced: false };
-    }
-    throw err;
   }
+
+  enqueueAction({
+    id: `wall-reply-${optimisticReply.id}`,
+    type: 'reply_wall_post',
+    payload,
+    queuedAt: now,
+  });
+  return { posts: updatedLocal, synced: false };
 }
 
 export async function deleteWallPostRemote(
   postId: string,
-  studentId: string
+  authorId: string
 ): Promise<FreedomWallPost[]> {
   const existing = getLocalFreedomWall();
-  try {
-    const res = await fetch(
-      `/api/freedom-wall/posts/${encodeURIComponent(postId)}?studentId=${encodeURIComponent(studentId)}`,
-      { method: 'DELETE' }
-    );
-    if (!res.ok && isJsonResponse(res)) {
-      const errData = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(errData.error || 'Could not delete post.');
+  if (navigator.onLine) {
+    try {
+      const res = await fetch(
+        `/api/freedom-wall/posts/${encodeURIComponent(postId)}?studentId=${encodeURIComponent(authorId)}`,
+        { method: 'DELETE' }
+      );
+      if (!res.ok && isJsonResponse(res) && res.status !== 404) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Could not delete post.');
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
     }
-  } catch (err) {
-    if (!(err instanceof TypeError)) throw err;
+
+    if (isCloudSyncReady()) {
+      await deleteCloudWallPost(postId).catch(() => undefined);
+    }
   }
   const next = existing.filter((p) => p.id !== postId);
   saveLocalFreedomWall(next);
@@ -701,20 +1312,26 @@ export async function deleteWallPostRemote(
 export async function deleteWallReplyRemote(
   postId: string,
   replyId: string,
-  studentId: string
+  authorId: string
 ): Promise<FreedomWallPost[]> {
   const existing = getLocalFreedomWall();
-  try {
-    const res = await fetch(
-      `/api/freedom-wall/replies/${encodeURIComponent(replyId)}?studentId=${encodeURIComponent(studentId)}`,
-      { method: 'DELETE' }
-    );
-    if (!res.ok && isJsonResponse(res)) {
-      const errData = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(errData.error || 'Could not delete reply.');
+  if (navigator.onLine) {
+    try {
+      const res = await fetch(
+        `/api/freedom-wall/replies/${encodeURIComponent(replyId)}?studentId=${encodeURIComponent(authorId)}`,
+        { method: 'DELETE' }
+      );
+      if (!res.ok && isJsonResponse(res) && res.status !== 404) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Could not delete reply.');
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
     }
-  } catch (err) {
-    if (!(err instanceof TypeError)) throw err;
+
+    if (isCloudSyncReady()) {
+      await deleteCloudWallReply(postId, replyId).catch(() => undefined);
+    }
   }
   const next = existing.map((p) =>
     p.id === postId ? { ...p, replies: p.replies.filter((r) => r.id !== replyId) } : p
@@ -745,6 +1362,13 @@ export async function syncWithServer(studentId: string): Promise<{
       try {
         if (item.type === 'register_student') {
           const res = await fetch('/api/students', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(item.payload),
+          });
+          if (!isJsonResponse(res) || (!res.ok && res.status >= 500)) remaining.push(item);
+        } else if (item.type === 'register_driver') {
+          const res = await fetch('/api/drivers', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(item.payload),
@@ -799,52 +1423,58 @@ export async function syncWithServer(studentId: string): Promise<{
   let activeStudentId = student?.id || studentId;
 
   if (navigator.onLine) {
+    if (isCloudSyncReady()) {
+      try {
+        const cloudStudent = await fetchMyCloudStudent();
+        if (cloudStudent) {
+          student = {
+            ...(student || cloudStudent),
+            ...cloudStudent,
+            passwordHash: student?.passwordHash || cloudStudent.passwordHash,
+            pendingSync: false,
+          };
+          saveLocalStudent(student);
+          activeStudentId = student.id;
+        }
+      } catch {
+        // Fallback to Express
+      }
+    }
+
     try {
       const sRes = await fetch(`/api/students/${encodeURIComponent(activeStudentId)}`);
       if (sRes.ok && isJsonResponse(sRes)) {
-        student = { ...((await sRes.json()) as StudentProfile), pendingSync: false };
+        const remote = (await sRes.json()) as StudentProfile;
+        student = {
+          ...remote,
+          passwordHash: student?.passwordHash,
+          pendingSync: false,
+        };
         saveLocalStudent(student);
         activeStudentId = student.id;
       } else if (sRes.status === 404 && isJsonResponse(sRes)) {
-        // First check if the server still has an active session cookie
         const curRes = await fetch('/api/students/current');
         if (curRes.ok && isJsonResponse(curRes)) {
-          student = { ...((await curRes.json()) as StudentProfile), pendingSync: false };
+          const remote = (await curRes.json()) as StudentProfile;
+          student = { ...remote, passwordHash: student?.passwordHash, pendingSync: false };
           saveLocalStudent(student);
           activeStudentId = student.id;
-        } else if (student?.studentNumber) {
-          // Try restoring by School ID Number if already verified on server
-          const lookupRes = await fetch('/api/students/lookup', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ studentNumber: student.studentNumber }),
-          });
-          if (lookupRes.ok && isJsonResponse(lookupRes)) {
-            student = { ...((await lookupRes.json()) as StudentProfile), pendingSync: false };
-            saveLocalStudent(student);
-            activeStudentId = student.id;
-          } else if (
-            student.idFrontImage &&
-            student.idFrontImage !== '__idb__' &&
-            student.idBackImage &&
-            student.idBackImage !== '__idb__'
-          ) {
-            // Re-persist locally verified student back to server if DB was reset after an update
-            const restoreRes = await fetch('/api/students', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(student),
-            });
-            if (restoreRes.ok && isJsonResponse(restoreRes)) {
-              student = { ...((await restoreRes.json()) as StudentProfile), pendingSync: false };
-              saveLocalStudent(student);
-              activeStudentId = student.id;
-            }
-          }
         }
       }
     } catch {
       // Keep local student cache
+    }
+
+    if (isCloudSyncReady()) {
+      try {
+        const cloudTrips = await fetchMyCloudTrips();
+        if (cloudTrips.length > 0) {
+          trips = cloudTrips;
+          saveLocalTrips(trips);
+        }
+      } catch {
+        // Fallback to Express
+      }
     }
 
     try {
@@ -866,6 +1496,18 @@ export async function syncWithServer(studentId: string): Promise<{
       }
     } catch {
       // Keep local trip cache
+    }
+
+    if (isCloudSyncReady()) {
+      try {
+        const cloudReps = await fetchMyCloudReports();
+        if (cloudReps.length > 0) {
+          reports = cloudReps;
+          saveLocalReports(reports);
+        }
+      } catch {
+        // Fallback to Express
+      }
     }
 
     try {
@@ -894,28 +1536,7 @@ export async function syncWithServer(studentId: string): Promise<{
 
   let freedomWall = getLocalFreedomWall();
   if (navigator.onLine) {
-    try {
-      const wRes = await fetch('/api/freedom-wall');
-      if (wRes.ok && isJsonResponse(wRes)) {
-        const remotePosts = (await wRes.json()) as FreedomWallPost[];
-        const queuedPostIds = new Set(
-          remaining
-            .filter((q) => q.type === 'create_wall_post')
-            .map((q) => (q.payload as { id: string }).id)
-        );
-        const unsyncedPosts = freedomWall.filter((p) => queuedPostIds.has(p.id));
-        const mergedMap = new Map<string, FreedomWallPost>();
-        for (const p of [...unsyncedPosts, ...remotePosts]) {
-          if (!mergedMap.has(p.id)) mergedMap.set(p.id, p);
-        }
-        freedomWall = Array.from(mergedMap.values()).sort(
-          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        );
-        saveLocalFreedomWall(freedomWall);
-      }
-    } catch {
-      // Keep local freedom wall cache
-    }
+    freedomWall = await fetchAndCacheFreedomWall();
   }
 
   return {

@@ -1,0 +1,407 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Shared Primitives ===
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'admin@biyaheko.ph'
+      );
+    }
+
+    function isVerifiedStudent(studentId) {
+      return isValidId(studentId) &&
+        exists(/databases/$(database)/documents/students/$(studentId)) &&
+        get(/databases/$(database)/documents/students/$(studentId)).data.ownerUid == request.auth.uid &&
+        get(/databases/$(database)/documents/students/$(studentId)).data.verificationStatus == 'verified';
+    }
+
+    function isPlateOwner(plateKey) {
+      return isValidId(plateKey) &&
+        exists(/databases/$(database)/documents/driverPlates/$(plateKey)) &&
+        get(/databases/$(database)/documents/driverPlates/$(plateKey)).data.ownerUid == request.auth.uid &&
+        get(/databases/$(database)/documents/driverPlates/$(plateKey)).data.verificationStatus == 'verified';
+    }
+
+    // === Entity Validation Blueprints ===
+    function isValidFareRules(data) {
+      return data.keys().hasAll([
+          'id', 'versionName', 'effectiveDate', 'baseDistanceKm',
+          'baseRegularFare', 'perKmRegularFare', 'studentDiscountPercent',
+          'minimumStudentFare', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'versionName', 'effectiveDate', 'baseDistanceKm',
+          'baseRegularFare', 'perKmRegularFare', 'studentDiscountPercent',
+          'minimumStudentFare', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 120 &&
+        data.effectiveDate is string && data.effectiveDate.size() >= 4 && data.effectiveDate.size() <= 32 &&
+        data.baseDistanceKm is number && data.baseDistanceKm > 0 && data.baseDistanceKm <= 50 &&
+        data.baseRegularFare is number && data.baseRegularFare > 0 && data.baseRegularFare <= 1000 &&
+        data.perKmRegularFare is number && data.perKmRegularFare >= 0 && data.perKmRegularFare <= 500 &&
+        data.studentDiscountPercent is number && data.studentDiscountPercent >= 0 && data.studentDiscountPercent <= 50 &&
+        data.minimumStudentFare is number && data.minimumStudentFare >= 0 && data.minimumStudentFare <= 1000 &&
+        data.updatedAt is string && data.updatedAt.size() >= 8 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'studentNumber', 'fullName', 'schoolName',
+          'educationLevel', 'gradeOrYear', 'verificationStatus',
+          'consentAccepted', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'studentNumber', 'fullName', 'schoolName',
+          'educationLevel', 'gradeOrYear', 'track', 'verificationStatus',
+          'verificationNote', 'consentAccepted', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.studentNumber is string && data.studentNumber.size() >= 1 && data.studentNumber.size() <= 64 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 160 &&
+        data.educationLevel in ['High School', 'College'] &&
+        data.gradeOrYear is string && data.gradeOrYear.size() >= 1 && data.gradeOrYear.size() <= 64 &&
+        (!('track' in data) || (data.track is string && data.track.size() <= 120)) &&
+        data.verificationStatus in ['pending', 'verified', 'rejected'] &&
+        (!('verificationNote' in data) || (data.verificationNote is string && data.verificationNote.size() <= 500)) &&
+        data.consentAccepted is bool && data.consentAccepted == true &&
+        data.createdAt is string && data.createdAt.size() >= 8 && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() >= 8 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidStudentPrivate(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'idFrontImage', 'idBackImage', 'passwordHash', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'email', 'address', 'contactNumber',
+          'idFrontImage', 'idBackImage', 'passwordHash', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
+        (!('contactNumber' in data) || (data.contactNumber is string && data.contactNumber.size() <= 40)) &&
+        data.idFrontImage is string && data.idFrontImage.size() >= 1 && data.idFrontImage.size() <= 400000 &&
+        data.idBackImage is string && data.idBackImage.size() >= 1 && data.idBackImage.size() <= 400000 &&
+        data.passwordHash is string && data.passwordHash.size() >= 16 && data.passwordHash.size() <= 256 &&
+        data.updatedAt is string && data.updatedAt.size() >= 8 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidDriver(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'fullName', 'plateNumber',
+          'verificationStatus', 'consentAccepted', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'fullName', 'plateNumber', 'todaName',
+          'verificationStatus', 'verificationNote', 'consentAccepted', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.plateNumber is string && data.plateNumber.size() >= 2 && data.plateNumber.size() <= 32 &&
+        (!('todaName' in data) || (data.todaName is string && data.todaName.size() <= 120)) &&
+        data.verificationStatus in ['pending', 'verified', 'rejected'] &&
+        (!('verificationNote' in data) || (data.verificationNote is string && data.verificationNote.size() <= 500)) &&
+        data.consentAccepted is bool && data.consentAccepted == true &&
+        data.createdAt is string && data.createdAt.size() >= 8 && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() >= 8 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidDriverPrivate(data) {
+      return data.keys().hasAll(['ownerUid', 'passwordHash', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'licenseNumber', 'contactNumber', 'passwordHash', 'updatedAt']) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        (!('licenseNumber' in data) || (data.licenseNumber is string && data.licenseNumber.size() <= 64)) &&
+        (!('contactNumber' in data) || (data.contactNumber is string && data.contactNumber.size() <= 40)) &&
+        data.passwordHash is string && data.passwordHash.size() >= 16 && data.passwordHash.size() <= 256 &&
+        data.updatedAt is string && data.updatedAt.size() >= 8 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidDriverPlate(data) {
+      return data.keys().hasAll([
+          'plateKey', 'plateNumber', 'driverId', 'ownerUid', 'verificationStatus', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'plateKey', 'plateNumber', 'driverId', 'ownerUid', 'verificationStatus', 'updatedAt'
+        ]) &&
+        isValidId(data.plateKey) &&
+        data.plateNumber is string && data.plateNumber.size() >= 2 && data.plateNumber.size() <= 32 &&
+        isValidId(data.driverId) &&
+        isValidId(data.ownerUid) &&
+        data.verificationStatus in ['pending', 'verified', 'rejected'] &&
+        data.updatedAt is string && data.updatedAt.size() >= 8 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidTrip(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'studentId', 'originLabel', 'destinationLabel',
+          'distanceKm', 'durationSec', 'regularFare', 'studentFare',
+          'fareMatrixVersion', 'fareMatrixEffectiveDate', 'isSimulated', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'studentId', 'originLabel', 'destinationLabel',
+          'distanceKm', 'durationSec', 'regularFare', 'studentFare',
+          'fareMatrixVersion', 'fareMatrixEffectiveDate', 'isSimulated', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        isValidId(data.studentId) &&
+        data.originLabel is string && data.originLabel.size() >= 1 && data.originLabel.size() <= 160 &&
+        data.destinationLabel is string && data.destinationLabel.size() >= 1 && data.destinationLabel.size() <= 160 &&
+        data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 200 &&
+        data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400 &&
+        data.regularFare is number && data.regularFare >= 0 && data.regularFare <= 5000 &&
+        data.studentFare is number && data.studentFare >= 0 && data.studentFare <= 5000 &&
+        data.fareMatrixVersion is string && data.fareMatrixVersion.size() >= 1 && data.fareMatrixVersion.size() <= 120 &&
+        data.fareMatrixEffectiveDate is string && data.fareMatrixEffectiveDate.size() >= 4 && data.fareMatrixEffectiveDate.size() <= 32 &&
+        data.isSimulated is bool &&
+        data.createdAt is string && data.createdAt.size() >= 8 && data.createdAt.size() <= 64;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'studentId', 'studentName', 'studentSchool',
+          'plateNumber', 'plateKey', 'routeDescription', 'distanceKm',
+          'amountCharged', 'expectedStudentFare', 'fareMatrixVersion',
+          'incidentDatetime', 'additionalDetails', 'status',
+          'driverReply', 'adminResponse', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'studentId', 'studentName', 'studentSchool',
+          'plateNumber', 'plateKey', 'routeDescription', 'distanceKm',
+          'amountCharged', 'expectedStudentFare', 'fareMatrixVersion',
+          'incidentDatetime', 'additionalDetails', 'status',
+          'driverReply', 'driverRepliedAt', 'adminResponse', 'respondedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        isValidId(data.studentId) &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
+        data.studentSchool is string && data.studentSchool.size() >= 1 && data.studentSchool.size() <= 160 &&
+        data.plateNumber is string && data.plateNumber.size() >= 2 && data.plateNumber.size() <= 32 &&
+        isValidId(data.plateKey) &&
+        data.routeDescription is string && data.routeDescription.size() >= 1 && data.routeDescription.size() <= 240 &&
+        data.distanceKm is number && data.distanceKm > 0 && data.distanceKm <= 200 &&
+        data.amountCharged is number && data.amountCharged > 0 && data.amountCharged <= 10000 &&
+        data.expectedStudentFare is number && data.expectedStudentFare >= 0 && data.expectedStudentFare <= 10000 &&
+        data.fareMatrixVersion is string && data.fareMatrixVersion.size() >= 1 && data.fareMatrixVersion.size() <= 120 &&
+        data.incidentDatetime is string && data.incidentDatetime.size() >= 4 && data.incidentDatetime.size() <= 48 &&
+        data.additionalDetails is string && data.additionalDetails.size() <= 1000 &&
+        data.status in [
+          'Submitted',
+          'Under review',
+          'Responded',
+          'Resolved',
+          'Rejected due to incomplete or invalid information'
+        ] &&
+        data.driverReply is string && data.driverReply.size() <= 1000 &&
+        (!('driverRepliedAt' in data) || data.driverRepliedAt == null || (data.driverRepliedAt is string && data.driverRepliedAt.size() <= 64)) &&
+        data.adminResponse is string && data.adminResponse.size() <= 1000 &&
+        (!('respondedAt' in data) || data.respondedAt == null || (data.respondedAt is string && data.respondedAt.size() <= 64)) &&
+        data.createdAt is string && data.createdAt.size() >= 8 && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() >= 8 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidFreedomPost(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'studentId', 'authorName', 'authorSchool',
+          'authorVerified', 'topic', 'content', 'isAnonymous', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'studentId', 'authorName', 'authorSchool',
+          'authorVerified', 'topic', 'content', 'isAnonymous', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        isValidId(data.studentId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.authorSchool is string && data.authorSchool.size() >= 1 && data.authorSchool.size() <= 160 &&
+        data.authorVerified is bool &&
+        data.topic in ['General', 'Commute Tips', 'Fare Check', 'Shoutout'] &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 600 &&
+        data.isAnonymous is bool &&
+        data.createdAt is string && data.createdAt.size() >= 8 && data.createdAt.size() <= 64;
+    }
+
+    function isValidFreedomReply(data) {
+      return data.keys().hasAll([
+          'id', 'postId', 'ownerUid', 'studentId', 'authorName',
+          'authorSchool', 'authorVerified', 'content', 'isAnonymous', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'postId', 'ownerUid', 'studentId', 'authorName',
+          'authorSchool', 'authorVerified', 'content', 'isAnonymous', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.postId) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        isValidId(data.studentId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.authorSchool is string && data.authorSchool.size() >= 1 && data.authorSchool.size() <= 160 &&
+        data.authorVerified is bool &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 400 &&
+        data.isAnonymous is bool &&
+        data.createdAt is string && data.createdAt.size() >= 8 && data.createdAt.size() <= 64;
+    }
+
+    // === Collection Rules ===
+    match /test/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+      allow list, write: if false;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, write: if false;
+    }
+
+    match /fareRules/{ruleId} {
+      allow get: if isSignedIn() && isValidId(ruleId);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(ruleId) && isValidFareRules(incoming());
+      allow delete: if false;
+    }
+
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(studentId) && isValidStudent(incoming()) && incoming().ownerUid == request.auth.uid && incoming().verificationStatus == 'pending';
+      allow update: if isAdmin() && isValidId(studentId) && isValidStudent(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'verificationNote', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(studentId) && isValidId(docId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+        allow list: if false;
+        allow create: if isSignedIn() && isValidId(studentId) && isValidId(docId) &&
+          isValidStudentPrivate(incoming()) &&
+          exists(/databases/$(database)/documents/students/$(studentId)) &&
+          get(/databases/$(database)/documents/students/$(studentId)).data.ownerUid == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
+    match /drivers/{driverId} {
+      allow get: if isValidId(driverId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(driverId) && isValidDriver(incoming()) && incoming().ownerUid == request.auth.uid && incoming().verificationStatus == 'pending';
+      allow update: if isAdmin() && isValidId(driverId) && isValidDriver(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'verificationNote', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(driverId) && isValidId(docId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+        allow list: if false;
+        allow create: if isSignedIn() && isValidId(driverId) && isValidId(docId) &&
+          isValidDriverPrivate(incoming()) &&
+          exists(/databases/$(database)/documents/drivers/$(driverId)) &&
+          get(/databases/$(database)/documents/drivers/$(driverId)).data.ownerUid == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
+    match /driverPlates/{plateKey} {
+      allow get: if isSignedIn() && isValidId(plateKey);
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(plateKey) && isValidDriverPlate(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().verificationStatus == 'pending' &&
+        incoming().plateKey == plateKey;
+      allow update: if isAdmin() && isValidId(plateKey) && isValidDriverPlate(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().plateKey == existing().plateKey &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /trips/{tripId} {
+      allow get: if isValidId(tripId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(tripId) && isValidTrip(incoming()) && isVerifiedStudent(incoming().studentId);
+      allow update: if false;
+      allow delete: if isValidId(tripId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+    }
+
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isAdmin() || (isSignedIn() && (existing().ownerUid == request.auth.uid || isPlateOwner(existing().plateKey)))
+      );
+      allow list: if isAdmin() || (isSignedIn() && (existing().ownerUid == request.auth.uid || isPlateOwner(existing().plateKey)));
+      allow create: if isSignedIn() && isValidId(reportId) && isValidReport(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        isVerifiedStudent(incoming().studentId) &&
+        incoming().status == 'Submitted' &&
+        incoming().driverReply == '' &&
+        incoming().adminResponse == '';
+      allow update: if isValidId(reportId) && isValidReport(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().studentId == existing().studentId &&
+        incoming().plateKey == existing().plateKey &&
+        incoming().createdAt == existing().createdAt && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminResponse', 'respondedAt', 'updatedAt'])) ||
+          (isSignedIn() && isPlateOwner(existing().plateKey) &&
+            existing().status != 'Resolved' &&
+            existing().status != 'Rejected due to incomplete or invalid information' &&
+            incoming().status == existing().status &&
+            incoming().adminResponse == existing().adminResponse &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['driverReply', 'driverRepliedAt', 'updatedAt']))
+        );
+      allow delete: if isValidId(reportId) && isSignedIn() && existing().ownerUid == request.auth.uid && existing().status == 'Submitted';
+    }
+
+    match /freedomPosts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(postId) && isValidFreedomPost(incoming());
+      allow update: if false;
+      allow delete: if isValidId(postId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+
+      match /replies/{replyId} {
+        allow get: if isSignedIn() && isValidId(postId) && isValidId(replyId);
+        allow list: if isSignedIn() && isValidId(postId);
+        allow create: if isSignedIn() && isValidId(postId) && isValidId(replyId) &&
+          isValidFreedomReply(incoming()) &&
+          incoming().postId == postId &&
+          exists(/databases/$(database)/documents/freedomPosts/$(postId));
+        allow update: if false;
+        allow delete: if isValidId(postId) && isValidId(replyId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      }
+    }
+  }
+}

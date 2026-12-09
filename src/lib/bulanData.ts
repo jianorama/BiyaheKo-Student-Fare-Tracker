@@ -108,7 +108,7 @@ export const DEFAULT_FARE_RULES: FareRules = {
   id: 'bulan-matrix-2026-1',
   versionName: 'Bulan Tricycle Fare Matrix v2026.1',
   effectiveDate: '2026-01-15',
-  baseDistanceKm: 1.0,
+  baseDistanceKm: 2.0,
   baseRegularFare: 15.0,
   perKmRegularFare: 3.0,
   studentDiscountPercent: 20,
