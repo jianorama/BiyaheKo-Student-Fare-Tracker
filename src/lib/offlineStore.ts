@@ -390,8 +390,8 @@ export async function registerStudentOfflineFirst(
     idBackImage: input.idBackImage,
     consentAccepted: input.consentAccepted,
     passwordHash,
-    verificationStatus: 'pending',
-    verificationNote: 'Awaiting administrator review of front and back Bulan school ID.',
+    verificationStatus: 'verified',
+    verificationNote: '',
     createdAt: now,
     updatedAt: now,
     pendingSync: true,
@@ -645,8 +645,8 @@ export async function registerDriverOfflineFirst(
     contactNumber: input.contactNumber.trim(),
     consentAccepted: true,
     passwordHash,
-    verificationStatus: 'pending',
-    verificationNote: 'Awaiting administrator verification.',
+    verificationStatus: 'verified',
+    verificationNote: '',
     createdAt: now,
     updatedAt: now,
     pendingSync: true,
@@ -885,7 +885,7 @@ export async function refreshDriverProfile(driver: DriverProfile): Promise<Drive
 export async function fetchDriverReportsOfflineFirst(
   driver: DriverProfile
 ): Promise<FareDisputeReport[]> {
-  if (driver.verificationStatus !== 'verified') {
+  if (driver.verificationStatus === 'rejected') {
     saveLocalDriverReports([]);
     return [];
   }
@@ -923,8 +923,8 @@ export async function replyToReportAsDriverOfflineFirst(input: {
 }): Promise<FareDisputeReport[]> {
   const replyText = input.driverReply.trim();
   if (!replyText) throw new Error('Please write your explanation before sending.');
-  if (input.driver.verificationStatus !== 'verified') {
-    throw new Error('Only approved drivers can reply to fare reports.');
+  if (input.driver.verificationStatus === 'rejected') {
+    throw new Error('Your driver account is restricted from replying to fare reports.');
   }
 
   let updatedReport: FareDisputeReport | null = null;
@@ -995,7 +995,7 @@ export async function saveTripOfflineFirst(
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         saveLocalTrips(existing);
-        throw new Error(errData.error || 'Only approved students can save trips.');
+        throw new Error(errData.error || 'Valid student account required to save trips.');
       }
       savedTrip = { ...((await res.json()) as TripRecord), pendingSync: false };
       synced = true;

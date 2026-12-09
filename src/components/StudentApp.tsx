@@ -164,8 +164,8 @@ export const StudentApp: React.FC<StudentAppProps> = ({ onBackHome }) => {
     incidentDatetime: string;
     additionalDetails: string;
   }) => {
-    if (!student || student.verificationStatus !== 'verified') {
-      throw new Error('Only approved students can submit fare dispute reports.');
+    if (!student || student.verificationStatus === 'rejected') {
+      throw new Error('A valid student account is required to submit fare dispute reports.');
     }
     const res = await submitReportOfflineFirst({
       id: `rep-${crypto.randomUUID()}`,

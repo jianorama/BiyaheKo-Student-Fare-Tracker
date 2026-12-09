@@ -128,7 +128,7 @@ export const RideTrackerView: React.FC<RideTrackerViewProps> = ({
   const timerRef = useRef<number | null>(null);
   const demoTimerRef = useRef<number | null>(null);
 
-  const isApprovedStudent = Boolean(student && student.verificationStatus === 'verified');
+  const isApprovedStudent = Boolean(student && student.verificationStatus !== 'rejected');
 
   const parsedManualKm = useMemo(() => {
     const val = Number.parseFloat(manualDistanceInput);
@@ -211,7 +211,7 @@ export const RideTrackerView: React.FC<RideTrackerViewProps> = ({
     setIsTracking(false);
 
     if (!isApprovedStudent || !student) {
-      setGpsError('Your student account must be approved by Admin before saving tricycle trips.');
+      setGpsError('Please register or sign in with a valid student account before saving trips.');
       return;
     }
 
@@ -248,7 +248,7 @@ export const RideTrackerView: React.FC<RideTrackerViewProps> = ({
 
   const handleStartGpsRide = () => {
     if (!isApprovedStudent) {
-      setGpsError('Only approved student accounts can track and save tricycle trips.');
+      setGpsError('Please register or sign in with a valid student account to track rides.');
       return;
     }
     setGpsError(null);
@@ -502,10 +502,8 @@ export const RideTrackerView: React.FC<RideTrackerViewProps> = ({
                   <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
                   <span>
                     {!student
-                      ? 'Register or sign in with an approved Bulan student account before tracking rides.'
-                      : student.verificationStatus === 'rejected'
-                      ? 'Your student verification was declined. Ride tracking and report submission are disabled.'
-                      : 'Your student account is awaiting Admin approval. Tracking and saving rides will unlock once approved.'}
+                      ? 'Register or sign in with a Bulan student account to track and save tricycle rides.'
+                      : 'Your student verification was declined. Ride tracking and report submission are disabled.'}
                   </span>
                 </div>
                 <button

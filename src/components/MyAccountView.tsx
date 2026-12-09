@@ -5,7 +5,6 @@ import {
   Calendar,
   CheckCircle2,
   ChevronRight,
-  Clock,
   Cloud,
   FileWarning,
   GraduationCap,
@@ -176,20 +175,15 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
             <p className="text-sm font-mono text-teal-100 mt-0.5">{student.studentNumber}</p>
 
             <div className="mt-2.5 flex items-center justify-center">
-              {student.verificationStatus === 'verified' ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-50 text-teal-900 text-xs font-semibold">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-teal-700" />
-                  Approved Student
-                </span>
-              ) : student.verificationStatus === 'rejected' ? (
+              {student.verificationStatus === 'rejected' ? (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-50 text-red-900 text-xs font-semibold">
                   <XCircle className="w-3.5 h-3.5 text-red-700" />
                   Rejected
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-900 text-xs font-semibold">
-                  <Clock className="w-3.5 h-3.5 text-amber-700" />
-                  Pending Admin Approval
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-50 text-teal-900 text-xs font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-teal-700" />
+                  Verified Student
                 </span>
               )}
             </div>
@@ -267,11 +261,9 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
 
         <section
           className={`rounded-2xl p-4 sm:p-5 text-white flex items-center gap-4 ${
-            student.verificationStatus === 'verified'
-              ? 'bg-gradient-to-r from-[#0D9488] to-[#14B8A6]'
-              : student.verificationStatus === 'rejected'
+            student.verificationStatus === 'rejected'
               ? 'bg-gradient-to-r from-red-700 to-red-600'
-              : 'bg-gradient-to-r from-amber-600 to-amber-500'
+              : 'bg-gradient-to-r from-[#0D9488] to-[#14B8A6]'
           }`}
         >
           <div className="w-12 h-12 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
@@ -279,17 +271,15 @@ export const MyAccountView: React.FC<MyAccountViewProps> = ({
           </div>
           <div className="min-w-0">
             <h2 className="text-base font-bold leading-snug">
-              {student.verificationStatus === 'verified'
-                ? 'Student Verified!'
-                : student.verificationStatus === 'rejected'
+              {student.verificationStatus === 'rejected'
                 ? 'Verification Rejected'
-                : 'Verification Pending'}
+                : 'Student Verified!'}
             </h2>
             <p className="text-xs text-white/90 mt-0.5">
-              {student.verificationStatus === 'verified'
-                ? `Student rate (${fareRules.studentDiscountPercent}% discount) is active for rides and reports.`
-                : student.verificationNote ||
-                  'Your account is awaiting administrator review before rides and reports unlock.'}
+              {student.verificationStatus === 'rejected'
+                ? student.verificationNote ||
+                  'Your student verification was declined by an administrator.'
+                : `Student rate (${fareRules.studentDiscountPercent}% discount) is active for rides and reports.`}
             </p>
           </div>
         </section>

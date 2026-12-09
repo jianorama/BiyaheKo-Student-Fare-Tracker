@@ -67,7 +67,7 @@ export const ReportsPortalView: React.FC<ReportsPortalViewProps> = ({
     onClearPrefill?.();
   }, [prefill, onClearPrefill]);
 
-  const isApproved = Boolean(student && student.verificationStatus === 'verified');
+  const isApproved = Boolean(student && student.verificationStatus !== 'rejected');
 
   const parsedDistance = useMemo(() => {
     const val = Number.parseFloat(distanceInput);
@@ -90,7 +90,7 @@ export const ReportsPortalView: React.FC<ReportsPortalViewProps> = ({
     if (!isApproved) {
       setFeedback({
         type: 'error',
-        message: 'Your student account must be approved by Admin before submitting fare reports.',
+        message: 'Please register or sign in with a valid student account before submitting reports.',
       });
       return;
     }
@@ -177,15 +177,13 @@ export const ReportsPortalView: React.FC<ReportsPortalViewProps> = ({
               <div className="space-y-1">
                 <h2 className="text-base font-bold text-slate-900">
                   {!student
-                    ? 'Approved Student Account Required'
-                    : student.verificationStatus === 'rejected'
-                    ? 'Account Verification Rejected'
-                    : 'Awaiting Admin Approval'}
+                    ? 'Student Account Required'
+                    : 'Account Verification Rejected'}
                 </h2>
                 <p className="text-xs text-slate-600 leading-relaxed">
                   {!student
-                    ? 'Register or sign in with an approved Bulan student account to submit fare dispute reports.'
-                    : 'Only approved students can submit fare dispute reports. Check your verification status in My Account.'}
+                    ? 'Register or sign in with a Bulan student account to submit fare dispute reports.'
+                    : 'Your account verification was declined. Check your status in My Account.'}
                 </p>
               </div>
               <button

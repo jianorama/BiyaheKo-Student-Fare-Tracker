@@ -97,7 +97,7 @@ export async function registerCloudStudent(
     educationLevel: student.educationLevel,
     gradeOrYear: student.gradeOrYear.trim().slice(0, 64),
     track: (student.track || '').trim().slice(0, 120),
-    verificationStatus: 'pending' as const,
+    verificationStatus: 'verified' as const,
     verificationNote: '',
     consentAccepted: true,
     createdAt: student.createdAt || now,
@@ -183,7 +183,7 @@ export async function registerCloudDriver(
     fullName: driver.fullName.trim().slice(0, 120),
     plateNumber,
     todaName: (driver.todaName || '').trim().slice(0, 120),
-    verificationStatus: 'pending' as const,
+    verificationStatus: 'verified' as const,
     verificationNote: '',
     consentAccepted: true,
     createdAt: driver.createdAt || now,
@@ -203,7 +203,7 @@ export async function registerCloudDriver(
     plateNumber,
     driverId,
     ownerUid: uid,
-    verificationStatus: 'pending' as const,
+    verificationStatus: 'verified' as const,
     updatedAt: now,
   };
 

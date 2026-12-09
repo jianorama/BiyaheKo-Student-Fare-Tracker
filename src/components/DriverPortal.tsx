@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Calculator,
   CheckCircle2,
-  Clock,
   Cloud,
   Eye,
   EyeOff,
@@ -192,8 +191,8 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
       setFeedback({
         type: 'success',
         message: res.synced
-          ? 'Driver registration submitted! Status is Pending Admin Approval.'
-          : 'Saved offline as Pending. Will sync automatically once online.',
+          ? 'Driver registration complete! Your account is active.'
+          : 'Saved offline. Your registration will sync automatically once online.',
       });
     } catch (err) {
       setFeedback({
@@ -735,8 +734,8 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
                 <div className="relative bg-gradient-to-b from-[#0E7490] via-[#0F766E] to-[#115E59] pt-6 pb-9 px-6 text-white">
                   <h1 className="text-xl font-bold">Driver Registration</h1>
                   <p className="text-xs text-teal-100 mt-1">
-                    Register your tricycle plate number in Bulan, Sorsogon. New accounts start as
-                    Pending until approved by Admin.
+                    Register your tricycle plate number in Bulan, Sorsogon to view and reply to
+                    passenger fare reports right away.
                   </p>
                   <svg
                     viewBox="0 0 400 24"
@@ -954,20 +953,15 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
                       <span className="font-mono text-xs font-bold bg-slate-100 px-2.5 py-1 rounded-lg">
                         {driver.plateNumber}
                       </span>
-                      {driver.verificationStatus === 'verified' ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                          <CheckCircle2 className="w-4 h-4" />
-                          Approved Driver
-                        </span>
-                      ) : driver.verificationStatus === 'rejected' ? (
+                      {driver.verificationStatus === 'rejected' ? (
                         <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700">
                           <XCircle className="w-4 h-4" />
                           Rejected
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
-                          <Clock className="w-4 h-4" />
-                          Pending Admin Approval
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                          <CheckCircle2 className="w-4 h-4" />
+                          Verified Driver
                         </span>
                       )}
                     </div>
@@ -988,17 +982,15 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
                   </button>
                 </section>
 
-                {driver.verificationStatus !== 'verified' ? (
+                {driver.verificationStatus === 'rejected' ? (
                   <div className="bg-amber-50 border border-amber-200 rounded-3xl p-6 text-center space-y-2">
                     <Lock className="w-7 h-7 text-amber-700 mx-auto" />
                     <h2 className="text-base font-bold text-slate-900">
-                      {driver.verificationStatus === 'rejected'
-                        ? 'Driver Verification Declined'
-                        : 'Driver Account Awaiting Approval'}
+                      Driver Verification Declined
                     </h2>
                     <p className="text-xs text-slate-700 max-w-md mx-auto">
                       {driver.verificationNote ||
-                        'Once an Administrator approves your driver registration, you can inspect and reply to fare dispute reports targeting your plate number.'}
+                        'Your driver account verification was declined by an administrator.'}
                     </p>
                   </div>
                 ) : reports.length === 0 ? (
@@ -1122,8 +1114,14 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
                     <h1 className="text-xl font-bold text-slate-900">{driver.fullName}</h1>
                     <p className="text-sm font-mono text-teal-800 mt-0.5">{driver.plateNumber}</p>
                   </div>
-                  <span className="text-xs font-semibold capitalize text-slate-700 bg-slate-100 px-3 py-1 rounded-full">
-                    {driver.verificationStatus}
+                  <span
+                    className={`text-xs font-semibold capitalize px-3 py-1 rounded-full ${
+                      driver.verificationStatus === 'rejected'
+                        ? 'text-red-800 bg-red-100'
+                        : 'text-emerald-800 bg-emerald-100'
+                    }`}
+                  >
+                    {driver.verificationStatus === 'rejected' ? 'rejected' : 'verified'}
                   </span>
                 </div>
                 <div className="divide-y divide-slate-100 text-sm">

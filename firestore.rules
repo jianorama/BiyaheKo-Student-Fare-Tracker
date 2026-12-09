@@ -35,14 +35,14 @@ service cloud.firestore {
       return isValidId(studentId) &&
         exists(/databases/$(database)/documents/students/$(studentId)) &&
         get(/databases/$(database)/documents/students/$(studentId)).data.ownerUid == request.auth.uid &&
-        get(/databases/$(database)/documents/students/$(studentId)).data.verificationStatus == 'verified';
+        get(/databases/$(database)/documents/students/$(studentId)).data.verificationStatus in ['pending', 'verified'];
     }
 
     function isPlateOwner(plateKey) {
       return isValidId(plateKey) &&
         exists(/databases/$(database)/documents/driverPlates/$(plateKey)) &&
         get(/databases/$(database)/documents/driverPlates/$(plateKey)).data.ownerUid == request.auth.uid &&
-        get(/databases/$(database)/documents/driverPlates/$(plateKey)).data.verificationStatus == 'verified';
+        get(/databases/$(database)/documents/driverPlates/$(plateKey)).data.verificationStatus in ['pending', 'verified'];
     }
 
     // === Entity Validation Blueprints ===
@@ -297,7 +297,7 @@ service cloud.firestore {
     match /students/{studentId} {
       allow get: if isValidId(studentId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
       allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
-      allow create: if isSignedIn() && isValidId(studentId) && isValidStudent(incoming()) && incoming().ownerUid == request.auth.uid && incoming().verificationStatus == 'pending';
+      allow create: if isSignedIn() && isValidId(studentId) && isValidStudent(incoming()) && incoming().ownerUid == request.auth.uid && incoming().verificationStatus in ['pending', 'verified'];
       allow update: if isAdmin() && isValidId(studentId) && isValidStudent(incoming()) &&
         incoming().ownerUid == existing().ownerUid &&
         incoming().createdAt == existing().createdAt &&
@@ -318,7 +318,7 @@ service cloud.firestore {
     match /drivers/{driverId} {
       allow get: if isValidId(driverId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
       allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
-      allow create: if isSignedIn() && isValidId(driverId) && isValidDriver(incoming()) && incoming().ownerUid == request.auth.uid && incoming().verificationStatus == 'pending';
+      allow create: if isSignedIn() && isValidId(driverId) && isValidDriver(incoming()) && incoming().ownerUid == request.auth.uid && incoming().verificationStatus in ['pending', 'verified'];
       allow update: if isAdmin() && isValidId(driverId) && isValidDriver(incoming()) &&
         incoming().ownerUid == existing().ownerUid &&
         incoming().createdAt == existing().createdAt &&
@@ -341,7 +341,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isSignedIn() && isValidId(plateKey) && isValidDriverPlate(incoming()) &&
         incoming().ownerUid == request.auth.uid &&
-        incoming().verificationStatus == 'pending' &&
+        incoming().verificationStatus in ['pending', 'verified'] &&
         incoming().plateKey == plateKey;
       allow update: if isAdmin() && isValidId(plateKey) && isValidDriverPlate(incoming()) &&
         incoming().ownerUid == existing().ownerUid &&

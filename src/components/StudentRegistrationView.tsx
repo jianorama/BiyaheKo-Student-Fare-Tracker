@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Camera,
   CheckCircle2,
-  Clock,
   Cloud,
   Eye,
   EyeOff,
@@ -250,8 +249,8 @@ export const StudentRegistrationView: React.FC<StudentRegistrationViewProps> = (
       setFeedback({
         type: 'success',
         message: result.synced
-          ? 'Registration submitted! Your account status is Pending Admin Approval.'
-          : 'Saved locally offline as Pending. Your registration will sync automatically once online.',
+          ? 'Registration complete! Your student account is active for rides and fare reports.'
+          : 'Saved locally offline. Your registration will sync automatically once online.',
       });
     } catch (err) {
       setFeedback({
@@ -380,22 +379,15 @@ export const StudentRegistrationView: React.FC<StudentRegistrationViewProps> = (
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{student.fullName}</h1>
-                {student.verificationStatus === 'verified' && (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700">
-                    <CheckCircle2 className="w-4 h-4" />
-                    Verified Student
-                  </span>
-                )}
-                {student.verificationStatus === 'pending' && (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">
-                    <Clock className="w-4 h-4" />
-                    Pending Admin Approval
-                  </span>
-                )}
-                {student.verificationStatus === 'rejected' && (
+                {student.verificationStatus === 'rejected' ? (
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700">
                     <XCircle className="w-4 h-4" />
                     Verification Rejected
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700">
+                    <CheckCircle2 className="w-4 h-4" />
+                    Verified Student
                   </span>
                 )}
               </div>
@@ -476,7 +468,7 @@ export const StudentRegistrationView: React.FC<StudentRegistrationViewProps> = (
           </p>
           <p className="text-xs text-slate-600 mt-0.5">
             {accountMode === 'new'
-              ? 'Registered accounts start Pending until verified by Admin and cannot be edited later.'
+              ? 'Saved details cannot be edited after registration.'
               : showForgotPassword
               ? 'Verify your School ID Number and registered Email Address to set a new password.'
               : 'Enter your registered School ID Number (or Email) and password.'}
@@ -1255,7 +1247,7 @@ export const StudentRegistrationView: React.FC<StudentRegistrationViewProps> = (
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0" />
               <span>
-                Your registration starts as Pending until an Administrator approves your School ID.
+                Your student account activates immediately upon registration for ride tracking and reports.
               </span>
             </div>
           </section>

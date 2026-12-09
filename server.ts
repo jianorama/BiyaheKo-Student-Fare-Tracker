@@ -712,7 +712,7 @@ async function startServer() {
 
     db.prepare(
       `INSERT INTO students (id, student_number, full_name, email, address, contact_number, school_name, education_level, grade_or_year, track, id_front_image, id_back_image, password_hash, verification_status, verification_note, consent_accepted, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', 1, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'verified', '', 1, ?, ?)`
     ).run(
       id,
       studentNumber,
@@ -940,7 +940,7 @@ async function startServer() {
 
     db.prepare(
       `INSERT INTO drivers (id, full_name, email, plate_number, toda_name, license_number, contact_number, password_hash, verification_status, verification_note, consent_accepted, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', 1, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'verified', '', 1, ?, ?)`
     ).run(
       id,
       fullName,
@@ -1070,7 +1070,7 @@ async function startServer() {
       res.status(404).json({ error: 'Driver account not found.' });
       return;
     }
-    if (String(driver.verification_status) !== 'verified') {
+    if (String(driver.verification_status) === 'rejected') {
       res.json([]);
       return;
     }
@@ -1092,8 +1092,8 @@ async function startServer() {
     const driver = db.prepare('SELECT * FROM drivers WHERE id = ?').get(driverId) as
       | Record<string, unknown>
       | undefined;
-    if (!driver || String(driver.verification_status) !== 'verified') {
-      res.status(403).json({ error: 'Your driver account must be approved before replying to reports.' });
+    if (!driver || String(driver.verification_status) === 'rejected') {
+      res.status(403).json({ error: 'Your driver account is restricted from replying to reports.' });
       return;
     }
     const report = db.prepare('SELECT * FROM reports WHERE id = ?').get(req.params.reportId) as
@@ -1139,9 +1139,9 @@ async function startServer() {
     const studentRow = db.prepare('SELECT verification_status FROM students WHERE id = ?').get(studentId) as
       | { verification_status: string }
       | undefined;
-    if (!studentRow || studentRow.verification_status !== 'verified') {
+    if (!studentRow || studentRow.verification_status === 'rejected') {
       res.status(403).json({
-        error: 'Only approved students can track and save tricycle trips.',
+        error: 'Valid student account required to track and save tricycle trips.',
       });
       return;
     }
@@ -1217,9 +1217,9 @@ async function startServer() {
     const studentRow = db.prepare('SELECT verification_status FROM students WHERE id = ?').get(studentId) as
       | { verification_status: string }
       | undefined;
-    if (!studentRow || studentRow.verification_status !== 'verified') {
+    if (!studentRow || studentRow.verification_status === 'rejected') {
       res.status(403).json({
-        error: 'Only approved students can submit fare dispute reports.',
+        error: 'Valid student account required to submit fare dispute reports.',
       });
       return;
     }
