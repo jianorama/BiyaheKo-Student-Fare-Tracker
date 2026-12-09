@@ -469,20 +469,28 @@ export async function loginStudentOfflineFirst(input: {
   const num = input.studentNumber.trim();
   const pw = input.password;
   if (!num || !pw) {
-    throw new Error('Please enter both your School ID Number and password.');
+    throw new Error('Please enter both your School ID Number / Email and password.');
   }
+
+  const matchesIdentifier = (profile: StudentProfile): boolean => {
+    const target = num.toLowerCase();
+    return (
+      profile.studentNumber.trim().toLowerCase() === target ||
+      (Boolean(profile.email.trim()) && profile.email.trim().toLowerCase() === target)
+    );
+  };
 
   if (navigator.onLine) {
     try {
       const res = await fetch('/api/students/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentNumber: num, password: pw }),
+        body: JSON.stringify({ identifier: num, studentNumber: num, password: pw }),
       });
       if (isJsonResponse(res)) {
         const data = (await res.json().catch(() => ({}))) as StudentProfile & { error?: string };
         if (!res.ok) {
-          throw new Error(data.error || 'Invalid School ID Number or password.');
+          throw new Error(data.error || 'Invalid School ID Number / email or password.');
         }
         const passwordHash = await hashPassword(pw);
         const restored: StudentProfile = { ...data, passwordHash, pendingSync: false };
@@ -497,7 +505,7 @@ export async function loginStudentOfflineFirst(input: {
       const cloudStudent = await fetchMyCloudStudent();
       if (
         cloudStudent &&
-        cloudStudent.studentNumber.trim().toLowerCase() === num.toLowerCase() &&
+        matchesIdentifier(cloudStudent) &&
         cloudStudent.passwordHash &&
         (await verifyPasswordHash(pw, cloudStudent.passwordHash))
       ) {
@@ -510,19 +518,96 @@ export async function loginStudentOfflineFirst(input: {
   const local = (await hydrateLocalStudent()) || getLocalStudent();
   if (
     local &&
-    local.studentNumber.trim().toLowerCase() === num.toLowerCase() &&
+    matchesIdentifier(local) &&
     local.passwordHash &&
     (await verifyPasswordHash(pw, local.passwordHash))
   ) {
     return local;
   }
 
-  throw new Error('Invalid School ID Number or password.');
+  throw new Error('Invalid School ID Number / email or password.');
+}
+
+export async function resetStudentPasswordOfflineFirst(input: {
+  identifier: string;
+  email: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const identifier = input.identifier.trim();
+  const email = input.email.trim().toLowerCase();
+  const newPassword = input.newPassword;
+  const confirmPassword = input.confirmPassword;
+
+  if (!identifier || !email) {
+    throw new Error('Please enter both your School ID Number and registered Email Address.');
+  }
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('New password must be at least 6 characters long.');
+  }
+  if (newPassword !== confirmPassword) {
+    throw new Error('New password and confirm password do not match.');
+  }
+
+  let serverMessage = '';
+  if (navigator.onLine) {
+    try {
+      const res = await fetch('/api/students/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier,
+          email,
+          newPassword,
+          confirmPassword,
+        }),
+      });
+      if (isJsonResponse(res)) {
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          message?: string;
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.error || 'Unable to reset password.');
+        }
+        serverMessage =
+          data.message || 'Password updated successfully. You can now sign in with your new password.';
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+    }
+  }
+
+  const local = (await hydrateLocalStudent()) || getLocalStudent();
+  const localMatches =
+    local &&
+    (local.studentNumber.trim().toLowerCase() === identifier.toLowerCase() ||
+      local.email.trim().toLowerCase() === identifier.toLowerCase()) &&
+    local.email.trim().toLowerCase() === email;
+
+  if (localMatches && local) {
+    const nextHash = await hashPassword(newPassword);
+    saveLocalStudent({ ...local, passwordHash: nextHash, updatedAt: new Date().toISOString() });
+    if (!serverMessage) {
+      return {
+        ok: true,
+        message: 'Local account password updated. Sign in with your new password.',
+      };
+    }
+  }
+
+  if (serverMessage) {
+    return { ok: true, message: serverMessage };
+  }
+
+  throw new Error('Unable to verify your School ID Number and registered Email Address while offline.');
 }
 
 export interface DriverRegistrationPayload {
   id: string;
   fullName: string;
+  email?: string;
   plateNumber: string;
   todaName: string;
   licenseNumber: string;
@@ -553,6 +638,7 @@ export async function registerDriverOfflineFirst(
   const driverBase: DriverProfile = {
     id: input.id,
     fullName: input.fullName.trim(),
+    email: (input.email || '').trim(),
     plateNumber: input.plateNumber.trim().toUpperCase(),
     todaName: input.todaName.trim(),
     licenseNumber: input.licenseNumber.trim(),
@@ -633,23 +719,28 @@ export async function loginDriverOfflineFirst(input: {
   plateNumber: string;
   password: string;
 }): Promise<DriverProfile> {
-  const plate = input.plateNumber.trim().toUpperCase();
+  const rawId = input.plateNumber.trim();
+  const plate = rawId.toUpperCase();
   const pw = input.password;
-  if (!plate || !pw) {
-    throw new Error('Please enter both your tricycle plate number and password.');
+  if (!rawId || !pw) {
+    throw new Error('Please enter both your tricycle plate number / email and password.');
   }
+
+  const matchesDriverIdentifier = (d: DriverProfile): boolean =>
+    d.plateNumber.trim().toUpperCase() === plate ||
+    (Boolean(d.email?.trim()) && d.email!.trim().toLowerCase() === rawId.toLowerCase());
 
   if (navigator.onLine) {
     try {
       const res = await fetch('/api/drivers/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plateNumber: plate, password: pw }),
+        body: JSON.stringify({ identifier: rawId, plateNumber: plate, password: pw }),
       });
       if (isJsonResponse(res)) {
         const data = (await res.json().catch(() => ({}))) as DriverProfile & { error?: string };
         if (!res.ok) {
-          throw new Error(data.error || 'Invalid tricycle plate number or password.');
+          throw new Error(data.error || 'Invalid tricycle plate number / email or password.');
         }
         const passwordHash = await hashPassword(pw);
         const restored: DriverProfile = { ...data, passwordHash, pendingSync: false };
@@ -664,7 +755,7 @@ export async function loginDriverOfflineFirst(input: {
       const cloudDriver = await fetchMyCloudDriver();
       if (
         cloudDriver &&
-        cloudDriver.plateNumber.trim().toUpperCase() === plate &&
+        matchesDriverIdentifier(cloudDriver) &&
         cloudDriver.passwordHash &&
         (await verifyPasswordHash(pw, cloudDriver.passwordHash))
       ) {
@@ -677,14 +768,90 @@ export async function loginDriverOfflineFirst(input: {
   const local = getLocalDriver();
   if (
     local &&
-    local.plateNumber.trim().toUpperCase() === plate &&
+    matchesDriverIdentifier(local) &&
     local.passwordHash &&
     (await verifyPasswordHash(pw, local.passwordHash))
   ) {
     return local;
   }
 
-  throw new Error('Invalid tricycle plate number or password.');
+  throw new Error('Invalid tricycle plate number / email or password.');
+}
+
+export async function resetDriverPasswordOfflineFirst(input: {
+  identifier: string;
+  email: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const identifier = input.identifier.trim();
+  const email = input.email.trim().toLowerCase();
+  const newPassword = input.newPassword;
+  const confirmPassword = input.confirmPassword;
+
+  if (!identifier || !email) {
+    throw new Error('Please enter both your Tricycle Plate Number and registered Email Address.');
+  }
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('New password must be at least 6 characters long.');
+  }
+  if (newPassword !== confirmPassword) {
+    throw new Error('New password and confirm password do not match.');
+  }
+
+  let serverMessage = '';
+  if (navigator.onLine) {
+    try {
+      const res = await fetch('/api/drivers/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier,
+          email,
+          newPassword,
+          confirmPassword,
+        }),
+      });
+      if (isJsonResponse(res)) {
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          message?: string;
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.error || 'Unable to reset password.');
+        }
+        serverMessage =
+          data.message || 'Password updated successfully. You can now sign in with your new password.';
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+    }
+  }
+
+  const local = getLocalDriver();
+  const localMatches =
+    local &&
+    (local.plateNumber.trim().toUpperCase() === identifier.toUpperCase() ||
+      (local.email || '').trim().toLowerCase() === identifier.toLowerCase()) &&
+    (local.email || '').trim().toLowerCase() === email;
+
+  if (localMatches && local) {
+    const nextHash = await hashPassword(newPassword);
+    saveLocalDriver({ ...local, passwordHash: nextHash, updatedAt: new Date().toISOString() });
+    if (!serverMessage) {
+      return {
+        ok: true,
+        message: 'Local driver password updated. Sign in with your new password.',
+      };
+    }
+  }
+
+  if (serverMessage) {
+    return { ok: true, message: serverMessage };
+  }
+
+  throw new Error('Unable to verify your Tricycle Plate Number and registered Email Address while offline.');
 }
 
 export async function refreshDriverProfile(driver: DriverProfile): Promise<DriverProfile> {

@@ -50,6 +50,7 @@ export interface DriverProfile {
   id: string;
   ownerUid?: string;
   fullName: string;
+  email?: string;
   plateNumber: string;
   todaName?: string;
   licenseNumber?: string;

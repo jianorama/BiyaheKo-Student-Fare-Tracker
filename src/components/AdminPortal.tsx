@@ -426,7 +426,7 @@ export const AdminPortal: React.FC = () => {
             </div>
           )}
 
-          <form onSubmit={handleLogin} className="space-y-4">
+          <form onSubmit={handleLogin} autoComplete="off" className="space-y-4">
             <div>
               <label htmlFor="admin-email" className="block text-xs font-semibold text-slate-700 mb-1">
                 Administrator Email
@@ -435,6 +435,7 @@ export const AdminPortal: React.FC = () => {
                 id="admin-email"
                 type="email"
                 required
+                autoComplete="off"
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
                 placeholder="admin@biyaheko.ph"
@@ -450,6 +451,7 @@ export const AdminPortal: React.FC = () => {
                 id="admin-pass"
                 type="password"
                 required
+                autoComplete="new-password"
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
                 placeholder="Enter administrator password"

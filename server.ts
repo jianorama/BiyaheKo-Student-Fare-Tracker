@@ -159,6 +159,11 @@ try {
 } catch {
   // Column already exists
 }
+try {
+  db.exec(`ALTER TABLE drivers ADD COLUMN email TEXT NOT NULL DEFAULT ''`);
+} catch {
+  // Column already exists
+}
 
 function hashServerPassword(rawPassword: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -511,6 +516,7 @@ function mapDriverRow(row: Record<string, unknown>) {
   return {
     id: String(row.id),
     fullName: String(row.full_name),
+    email: String(row.email || ''),
     plateNumber: String(row.plate_number),
     todaName: String(row.toda_name || ''),
     licenseNumber: String(row.license_number || ''),
@@ -747,24 +753,101 @@ async function startServer() {
     res.json(mapStudentRow(row));
   });
 
+  const forgotPasswordAttempts = new Map<string, { count: number; resetAt: number }>();
+
   app.post('/api/students/login', (req, res) => {
     const body = req.body as Record<string, unknown>;
-    const studentNumber = String(body.studentNumber || '').trim();
+    const identifier = String(body.identifier || body.studentNumber || body.email || '').trim();
     const password = String(body.password || '');
-    if (!studentNumber || !password) {
-      res.status(400).json({ error: 'Please enter your School ID Number and password.' });
+    if (!identifier || !password) {
+      res.status(400).json({ error: 'Please enter your School ID Number / Email and password.' });
       return;
     }
     const row = db
-      .prepare('SELECT * FROM students WHERE LOWER(TRIM(student_number)) = LOWER(?) ORDER BY updated_at DESC LIMIT 1')
-      .get(studentNumber) as Record<string, unknown> | undefined;
+      .prepare(
+        `SELECT * FROM students
+         WHERE LOWER(TRIM(student_number)) = LOWER(?)
+            OR (TRIM(email) <> '' AND LOWER(TRIM(email)) = LOWER(?))
+         ORDER BY updated_at DESC LIMIT 1`
+      )
+      .get(identifier, identifier) as Record<string, unknown> | undefined;
     if (!row || !verifyServerPassword(password, String(row.password_hash || ''))) {
-      res.status(401).json({ error: 'Invalid School ID Number or password.' });
+      res.status(401).json({ error: 'Invalid School ID Number / email or password.' });
       return;
     }
     const mapped = mapStudentRow(row);
     setStudentCookie(req, res, mapped.id);
     res.json(mapped);
+  });
+
+  app.post('/api/students/forgot-password', (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const identifier = String(body.identifier || body.studentNumber || '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
+    const newPassword = String(body.newPassword || '');
+    const confirmPassword = String(body.confirmPassword || '');
+
+    const clientKey = `${req.ip || 'unknown'}:${identifier.toLowerCase()}`;
+    const nowMs = Date.now();
+    const bucket = forgotPasswordAttempts.get(clientKey);
+    if (bucket && bucket.resetAt > nowMs && bucket.count >= 8) {
+      res.status(429).json({
+        error: 'Too many password reset attempts. Please wait 15 minutes and try again.',
+      });
+      return;
+    }
+    if (!bucket || bucket.resetAt <= nowMs) {
+      forgotPasswordAttempts.set(clientKey, { count: 1, resetAt: nowMs + 15 * 60 * 1000 });
+    } else {
+      bucket.count += 1;
+    }
+
+    if (!identifier || !email) {
+      res.status(400).json({
+        error: 'Please enter both your School ID Number and registered Email Address.',
+      });
+      return;
+    }
+    if (!newPassword || newPassword.length < 6) {
+      res.status(400).json({ error: 'New password must be at least 6 characters long.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      res.status(400).json({ error: 'New password and confirmation do not match.' });
+      return;
+    }
+
+    const row = db
+      .prepare(
+        `SELECT * FROM students
+         WHERE (LOWER(TRIM(student_number)) = LOWER(?) OR (TRIM(email) <> '' AND LOWER(TRIM(email)) = LOWER(?)))
+           AND TRIM(email) <> ''
+           AND LOWER(TRIM(email)) = LOWER(?)
+         ORDER BY updated_at DESC LIMIT 1`
+      )
+      .get(identifier, identifier, email) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      res.status(404).json({
+        error:
+          'We could not match that School ID Number with the registered Email Address. If you registered without an email, please contact your campus Administrator.',
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextHash = hashServerPassword(newPassword);
+    db.prepare(`UPDATE students SET password_hash = ?, updated_at = ? WHERE id = ?`).run(
+      nextHash,
+      now,
+      String(row.id)
+    );
+
+    forgotPasswordAttempts.delete(clientKey);
+    res.json({
+      ok: true,
+      message: 'Password updated successfully. You can now sign in with your new password.',
+    });
   });
 
   app.post('/api/students/lookup', (req, res) => {
@@ -810,10 +893,13 @@ async function startServer() {
   });
 
   // Driver Registration, Login & Plate-Scoped Reports
+  const forgotDriverPasswordAttempts = new Map<string, { count: number; resetAt: number }>();
+
   app.post('/api/drivers', (req, res) => {
     const body = req.body as Record<string, unknown>;
     const id = String(body.id || `drv-${crypto.randomUUID()}`);
     const fullName = String(body.fullName || '').trim();
+    const email = String(body.email || '').trim();
     const plateNumber = String(body.plateNumber || '').trim().toUpperCase();
     const todaName = String(body.todaName || '').trim();
     const licenseNumber = String(body.licenseNumber || '').trim();
@@ -853,11 +939,12 @@ async function startServer() {
     const passwordHash = hashServerPassword(rawPassword);
 
     db.prepare(
-      `INSERT INTO drivers (id, full_name, plate_number, toda_name, license_number, contact_number, password_hash, verification_status, verification_note, consent_accepted, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', '', 1, ?, ?)`
+      `INSERT INTO drivers (id, full_name, email, plate_number, toda_name, license_number, contact_number, password_hash, verification_status, verification_note, consent_accepted, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', 1, ?, ?)`
     ).run(
       id,
       fullName,
+      email,
       plateNumber,
       todaName,
       licenseNumber,
@@ -873,20 +960,95 @@ async function startServer() {
 
   app.post('/api/drivers/login', (req, res) => {
     const body = req.body as Record<string, unknown>;
-    const plateNumber = String(body.plateNumber || '').trim().toUpperCase();
+    const identifier = String(body.identifier || body.plateNumber || body.email || '').trim();
     const password = String(body.password || '');
-    if (!plateNumber || !password) {
-      res.status(400).json({ error: 'Please enter your plate number and password.' });
+    if (!identifier || !password) {
+      res.status(400).json({ error: 'Please enter your plate number / email and password.' });
       return;
     }
     const row = db
-      .prepare('SELECT * FROM drivers WHERE UPPER(TRIM(plate_number)) = UPPER(?) ORDER BY updated_at DESC LIMIT 1')
-      .get(plateNumber) as Record<string, unknown> | undefined;
+      .prepare(
+        `SELECT * FROM drivers
+         WHERE UPPER(TRIM(plate_number)) = UPPER(?)
+            OR (TRIM(email) <> '' AND LOWER(TRIM(email)) = LOWER(?))
+         ORDER BY updated_at DESC LIMIT 1`
+      )
+      .get(identifier, identifier) as Record<string, unknown> | undefined;
     if (!row || !verifyServerPassword(password, String(row.password_hash || ''))) {
-      res.status(401).json({ error: 'Invalid tricycle plate number or password.' });
+      res.status(401).json({ error: 'Invalid tricycle plate number / email or password.' });
       return;
     }
     res.json(mapDriverRow(row));
+  });
+
+  app.post('/api/drivers/forgot-password', (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const identifier = String(body.identifier || body.plateNumber || '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
+    const newPassword = String(body.newPassword || '');
+    const confirmPassword = String(body.confirmPassword || '');
+
+    const clientKey = `${req.ip || 'unknown'}:${identifier.toUpperCase()}`;
+    const nowMs = Date.now();
+    const bucket = forgotDriverPasswordAttempts.get(clientKey);
+    if (bucket && bucket.resetAt > nowMs && bucket.count >= 8) {
+      res.status(429).json({
+        error: 'Too many password reset attempts. Please wait 15 minutes and try again.',
+      });
+      return;
+    }
+    if (!bucket || bucket.resetAt <= nowMs) {
+      forgotDriverPasswordAttempts.set(clientKey, { count: 1, resetAt: nowMs + 15 * 60 * 1000 });
+    } else {
+      bucket.count += 1;
+    }
+
+    if (!identifier || !email) {
+      res.status(400).json({
+        error: 'Please enter both your Tricycle Plate Number and registered Email Address.',
+      });
+      return;
+    }
+    if (!newPassword || newPassword.length < 6) {
+      res.status(400).json({ error: 'New password must be at least 6 characters long.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      res.status(400).json({ error: 'New password and confirmation do not match.' });
+      return;
+    }
+
+    const row = db
+      .prepare(
+        `SELECT * FROM drivers
+         WHERE (UPPER(TRIM(plate_number)) = UPPER(?) OR (TRIM(email) <> '' AND LOWER(TRIM(email)) = LOWER(?)))
+           AND TRIM(email) <> ''
+           AND LOWER(TRIM(email)) = LOWER(?)
+         ORDER BY updated_at DESC LIMIT 1`
+      )
+      .get(identifier, identifier, email) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      res.status(404).json({
+        error:
+          'We could not match that Tricycle Plate Number with the registered Email Address. If you registered without an email, please contact the Administrator.',
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextHash = hashServerPassword(newPassword);
+    db.prepare(`UPDATE drivers SET password_hash = ?, updated_at = ? WHERE id = ?`).run(
+      nextHash,
+      now,
+      String(row.id)
+    );
+
+    forgotDriverPasswordAttempts.delete(clientKey);
+    res.json({
+      ok: true,
+      message: 'Password updated successfully. You can now sign in with your new password.',
+    });
   });
 
   app.get('/api/drivers/:id', (req, res) => {

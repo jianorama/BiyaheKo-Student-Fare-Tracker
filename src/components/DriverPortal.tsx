@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Clock,
   Cloud,
+  Eye,
+  EyeOff,
   FileWarning,
   KeyRound,
   Lock,
@@ -37,6 +39,7 @@ import {
   registerDriverOfflineFirst,
   replyToReportAsDriverOfflineFirst,
   replyWallPostOfflineFirst,
+  resetDriverPasswordOfflineFirst,
 } from '../lib/offlineStore';
 import type {
   DriverProfile,
@@ -65,17 +68,30 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
 
   // Registration form
   const [fullName, setFullName] = useState('');
+  const [driverEmail, setDriverEmail] = useState('');
   const [plateNumber, setPlateNumber] = useState('');
   const [todaName, setTodaName] = useState('');
   const [licenseNumber, setLicenseNumber] = useState('');
   const [contactNumber, setContactNumber] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [regPwdUnlocked, setRegPwdUnlocked] = useState(false);
   const [consentAccepted, setConsentAccepted] = useState(false);
 
   // Login form
   const [loginPlate, setLoginPlate] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginPwdUnlocked, setLoginPwdUnlocked] = useState(false);
+
+  // Forgot password form
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [resetIdentifier, setResetIdentifier] = useState('');
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [resettingPassword, setResettingPassword] = useState(false);
 
   // Reply drafts per report
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -103,6 +119,11 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
     void syncDriverData(driver);
   }, [syncDriverData]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    setLoginPwdUnlocked(false);
+    setRegPwdUnlocked(false);
+  }, [authMode, showForgotPassword]);
+
   const handleConnectGoogle = async () => {
     setFeedback(null);
     try {
@@ -122,10 +143,10 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
     e.preventDefault();
     setFeedback(null);
 
-    if (!fullName.trim() || !plateNumber.trim()) {
+    if (!fullName.trim() || !plateNumber.trim() || !driverEmail.trim()) {
       setFeedback({
         type: 'error',
-        message: 'Driver full name and tricycle plate number are required.',
+        message: 'Driver full name, email address, and tricycle plate number are required.',
       });
       return;
     }
@@ -156,6 +177,7 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
       const res = await registerDriverOfflineFirst({
         id: getOrCreateDeviceDriverId(),
         fullName,
+        email: driverEmail,
         plateNumber,
         todaName,
         licenseNumber,
@@ -186,6 +208,13 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    if (!loginPlate.trim() || !loginPassword) {
+      setFeedback({
+        type: 'error',
+        message: 'Please enter your tricycle plate number / email and password.',
+      });
+      return;
+    }
     setSubmitting(true);
     try {
       const restored = await loginDriverOfflineFirst({
@@ -199,10 +228,65 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
     } catch (err) {
       setFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Invalid plate number or password.',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Invalid tricycle plate number / email or password.',
       });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleResetDriverPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    if (!resetIdentifier.trim() || !resetEmail.trim()) {
+      setFeedback({
+        type: 'error',
+        message: 'Please enter your Tricycle Plate Number and registered Email Address.',
+      });
+      return;
+    }
+    if (!resetNewPassword || resetNewPassword.length < 6) {
+      setFeedback({
+        type: 'error',
+        message: 'New password must be at least 6 characters long.',
+      });
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setFeedback({
+        type: 'error',
+        message: 'New password and confirm password do not match.',
+      });
+      return;
+    }
+
+    setResettingPassword(true);
+    try {
+      const res = await resetDriverPasswordOfflineFirst({
+        identifier: resetIdentifier,
+        email: resetEmail,
+        newPassword: resetNewPassword,
+        confirmPassword: resetConfirmPassword,
+      });
+      setLoginPlate(resetIdentifier.trim());
+      setLoginPassword('');
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setShowForgotPassword(false);
+      setFeedback({
+        type: 'success',
+        message: res.message,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Unable to reset password.',
+      });
+    } finally {
+      setResettingPassword(false);
     }
   };
 
@@ -353,6 +437,7 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
                   type="button"
                   onClick={() => {
                     setAuthMode('register');
+                    setShowForgotPassword(false);
                     setFeedback(null);
                   }}
                   className={`min-h-[34px] px-3 text-xs font-semibold rounded-lg ${
@@ -365,6 +450,8 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
                   type="button"
                   onClick={() => {
                     setAuthMode('login');
+                    setShowForgotPassword(false);
+                    setLoginPassword('');
                     setFeedback(null);
                   }}
                   className={`min-h-[34px] px-3 text-xs font-semibold rounded-lg ${
@@ -378,86 +465,271 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
 
             {feedback && (
               <div
-                role="alert"
+                role={feedback.type === 'success' ? 'status' : 'alert'}
                 className={`p-3.5 rounded-xl border text-sm flex items-start gap-2 ${
                   feedback.type === 'success'
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                     : 'bg-red-50 border-red-200 text-red-900'
                 }`}
               >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                {feedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
                 <span>{feedback.message}</span>
               </div>
             )}
 
             {authMode === 'login' ? (
-              <form
-                onSubmit={handleLogin}
-                className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm"
-              >
-                <div className="relative bg-gradient-to-b from-[#0E7490] via-[#0F766E] to-[#115E59] pt-6 pb-9 px-6 text-white">
-                  <h1 className="text-xl font-bold">Driver Sign In</h1>
-                  <p className="text-xs text-teal-100 mt-1">
-                    Enter your registered tricycle plate number and password.
-                  </p>
-                  <svg
-                    viewBox="0 0 400 24"
-                    preserveAspectRatio="none"
-                    className="absolute bottom-0 left-0 w-full h-5 text-white fill-current"
-                    aria-hidden="true"
-                  >
-                    <path d="M0,24 Q200,0 400,24 L400,24 L0,24 Z" />
-                  </svg>
-                </div>
+              showForgotPassword ? (
+                <form
+                  onSubmit={handleResetDriverPassword}
+                  autoComplete="off"
+                  className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm"
+                >
+                  <div className="relative bg-gradient-to-b from-[#0E7490] via-[#0F766E] to-[#115E59] pt-6 pb-9 px-6 text-white">
+                    <h1 className="text-xl font-bold">Driver Forgot Password</h1>
+                    <p className="text-xs text-teal-100 mt-1">
+                      Confirm your Tricycle Plate Number and registered Email Address to set a new
+                      password.
+                    </p>
+                    <svg
+                      viewBox="0 0 400 24"
+                      preserveAspectRatio="none"
+                      className="absolute bottom-0 left-0 w-full h-5 text-white fill-current"
+                      aria-hidden="true"
+                    >
+                      <path d="M0,24 Q200,0 400,24 L400,24 L0,24 Z" />
+                    </svg>
+                  </div>
 
-                <div className="p-6 pt-3 space-y-4">
-                  <div>
-                    <label
-                      htmlFor="drv-login-plate"
-                      className="block text-xs font-semibold text-slate-700 mb-1"
+                  <div className="p-6 pt-3 space-y-4">
+                    <div>
+                      <label
+                        htmlFor="drv-reset-plate"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Tricycle Plate Number *
+                      </label>
+                      <input
+                        id="drv-reset-plate"
+                        type="text"
+                        required
+                        autoComplete="off"
+                        value={resetIdentifier}
+                        onChange={(e) => setResetIdentifier(e.target.value.toUpperCase())}
+                        placeholder="e.g., BLN 4021"
+                        className="w-full min-h-[44px] px-3 py-2 text-sm font-mono uppercase bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="drv-reset-email"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Registered Email Address *
+                      </label>
+                      <input
+                        id="drv-reset-email"
+                        type="email"
+                        required
+                        autoComplete="off"
+                        value={resetEmail}
+                        onChange={(e) => setResetEmail(e.target.value)}
+                        placeholder="your@email.com"
+                        className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="drv-reset-pw"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        New Password *
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="drv-reset-pw"
+                          type={showResetPassword ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          autoComplete="new-password"
+                          value={resetNewPassword}
+                          onChange={(e) => setResetNewPassword(e.target.value)}
+                          placeholder="Minimum 6 characters"
+                          className="w-full min-h-[44px] px-3 pr-11 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowResetPassword((v) => !v)}
+                          aria-label={showResetPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800 rounded-lg"
+                        >
+                          {showResetPassword ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="drv-reset-cpw"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Confirm New Password *
+                      </label>
+                      <input
+                        id="drv-reset-cpw"
+                        type={showResetPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={resetConfirmPassword}
+                        onChange={(e) => setResetConfirmPassword(e.target.value)}
+                        placeholder="Re-enter new password"
+                        className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={resettingPassword}
+                      className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
                     >
-                      Tricycle Plate Number *
-                    </label>
-                    <input
-                      id="drv-login-plate"
-                      type="text"
-                      required
-                      value={loginPlate}
-                      onChange={(e) => setLoginPlate(e.target.value.toUpperCase())}
-                      placeholder="e.g., BLN 4021"
-                      className="w-full min-h-[44px] px-3 py-2 text-sm font-mono uppercase bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="drv-login-pw"
-                      className="block text-xs font-semibold text-slate-700 mb-1"
+                      <KeyRound className="w-4 h-4" />
+                      {resettingPassword ? 'Updating Password...' : 'Reset Password'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowForgotPassword(false);
+                        setLoginPassword('');
+                        setFeedback(null);
+                      }}
+                      className="w-full min-h-[40px] px-3 py-2 text-xs font-semibold text-slate-700 hover:text-teal-800 inline-flex items-center justify-center gap-1.5"
                     >
-                      Password *
-                    </label>
-                    <input
-                      id="drv-login-pw"
-                      type="password"
-                      required
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="Enter your password"
-                      className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
-                    />
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      Back to Driver Sign In
+                    </button>
                   </div>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
-                  >
-                    <KeyRound className="w-4 h-4" />
-                    {submitting ? 'Signing In...' : 'Sign In as Driver'}
-                  </button>
-                </div>
-              </form>
+                </form>
+              ) : (
+                <form
+                  onSubmit={handleLogin}
+                  autoComplete="off"
+                  className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm"
+                >
+                  <div className="relative bg-gradient-to-b from-[#0E7490] via-[#0F766E] to-[#115E59] pt-6 pb-9 px-6 text-white">
+                    <h1 className="text-xl font-bold">Driver Sign In</h1>
+                    <p className="text-xs text-teal-100 mt-1">
+                      Enter your registered tricycle plate number or email address and password.
+                    </p>
+                    <svg
+                      viewBox="0 0 400 24"
+                      preserveAspectRatio="none"
+                      className="absolute bottom-0 left-0 w-full h-5 text-white fill-current"
+                      aria-hidden="true"
+                    >
+                      <path d="M0,24 Q200,0 400,24 L400,24 L0,24 Z" />
+                    </svg>
+                  </div>
+
+                  <div className="p-6 pt-3 space-y-4">
+                    <div>
+                      <label
+                        htmlFor="drv-login-plate"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Tricycle Plate Number or Email Address *
+                      </label>
+                      <input
+                        id="drv-login-plate"
+                        name="driver-login-id"
+                        type="text"
+                        required
+                        autoComplete="off"
+                        value={loginPlate}
+                        onChange={(e) => setLoginPlate(e.target.value)}
+                        placeholder="e.g., BLN 4021 or your@email.com"
+                        className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="drv-login-pw"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Password *
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="drv-login-pw"
+                          name="driver-login-secret"
+                          type={showLoginPassword ? 'text' : 'password'}
+                          required
+                          readOnly={!loginPwdUnlocked}
+                          onFocus={() => setLoginPwdUnlocked(true)}
+                          onPointerDown={() => setLoginPwdUnlocked(true)}
+                          autoComplete="new-password"
+                          value={loginPassword}
+                          onChange={(e) => setLoginPassword(e.target.value)}
+                          placeholder="Enter your password"
+                          className="w-full min-h-[44px] px-3 pr-11 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowLoginPassword((v) => !v)}
+                          aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800 rounded-lg"
+                        >
+                          {showLoginPassword ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                      <div className="mt-1.5 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowForgotPassword(true);
+                            setResetIdentifier(
+                              loginPlate.includes('@') ? '' : loginPlate.trim().toUpperCase()
+                            );
+                            setResetEmail(loginPlate.includes('@') ? loginPlate.trim() : '');
+                            setResetNewPassword('');
+                            setResetConfirmPassword('');
+                            setFeedback(null);
+                          }}
+                          className="text-xs font-semibold text-teal-800 hover:text-teal-950 hover:underline focus:outline-none"
+                        >
+                          Forgot Password?
+                        </button>
+                      </div>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                    >
+                      <KeyRound className="w-4 h-4" />
+                      {submitting ? 'Signing In...' : 'Sign In as Driver'}
+                    </button>
+                  </div>
+                </form>
+              )
             ) : (
               <form
                 onSubmit={handleRegister}
+                autoComplete="off"
                 className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm"
               >
                 <div className="relative bg-gradient-to-b from-[#0E7490] via-[#0F766E] to-[#115E59] pt-6 pb-9 px-6 text-white">
@@ -477,22 +749,41 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
                 </div>
 
                 <div className="p-6 pt-3 space-y-4">
-                  <div>
-                    <label
-                      htmlFor="drv-name"
-                      className="block text-xs font-semibold text-slate-700 mb-1"
-                    >
-                      Driver Full Name *
-                    </label>
-                    <input
-                      id="drv-name"
-                      type="text"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="e.g., Roberto M. Santos"
-                      className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="drv-name"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Driver Full Name *
+                      </label>
+                      <input
+                        id="drv-name"
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="e.g., Roberto M. Santos"
+                        className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="drv-email"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Email Address *
+                      </label>
+                      <input
+                        id="drv-email"
+                        type="email"
+                        required
+                        value={driverEmail}
+                        onChange={(e) => setDriverEmail(e.target.value)}
+                        placeholder="your@email.com"
+                        className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl"
+                      />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -579,6 +870,10 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
                         type="password"
                         required
                         minLength={6}
+                        readOnly={!regPwdUnlocked}
+                        onFocus={() => setRegPwdUnlocked(true)}
+                        onPointerDown={() => setRegPwdUnlocked(true)}
+                        autoComplete="new-password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Minimum 6 characters"
@@ -597,6 +892,10 @@ export const DriverPortal: React.FC<DriverPortalProps> = ({ onBackHome }) => {
                         type="password"
                         required
                         minLength={6}
+                        readOnly={!regPwdUnlocked}
+                        onFocus={() => setRegPwdUnlocked(true)}
+                        onPointerDown={() => setRegPwdUnlocked(true)}
+                        autoComplete="new-password"
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="Re-enter password"
