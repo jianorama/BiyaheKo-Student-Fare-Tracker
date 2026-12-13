@@ -67,6 +67,7 @@ export async function updateCloudFareRules(rules: FareRules): Promise<FareRules>
     perKmRegularFare: Number(rules.perKmRegularFare),
     studentDiscountPercent: Number(rules.studentDiscountPercent),
     minimumStudentFare: Number(rules.minimumStudentFare),
+    gasPriceTier: rules.gasPriceTier || '60-69',
     updatedAt: new Date().toISOString(),
   };
   try {

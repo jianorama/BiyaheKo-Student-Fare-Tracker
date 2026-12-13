@@ -113,6 +113,7 @@ export const DEFAULT_FARE_RULES: FareRules = {
   perKmRegularFare: 3.0,
   studentDiscountPercent: 20,
   minimumStudentFare: 12.0,
+  gasPriceTier: '60-69',
   updatedAt: '2026-01-15T00:00:00.000Z',
 };
 

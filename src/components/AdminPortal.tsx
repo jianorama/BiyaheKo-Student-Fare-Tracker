@@ -17,6 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatPhp } from '../lib/bulanData';
+import { GAS_PRICE_TIERS, type GasPriceTier } from '../lib/bulanOrdinance';
 import {
   adminUpdateCloudDriverStatus,
   adminUpdateCloudStudentStatus,
@@ -1410,6 +1411,31 @@ export const AdminPortal: React.FC = () => {
                           }
                           className="w-full min-h-[42px] px-3 py-2 text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-xl"
                         />
+                      </div>
+                      <div className="col-span-2 sm:col-span-1">
+                        <label
+                          htmlFor="gas-tier"
+                          className="block text-xs font-semibold text-slate-700 mb-1"
+                        >
+                          Gasoline Bracket (Ord. 2022-21)
+                        </label>
+                        <select
+                          id="gas-tier"
+                          value={matrixForm.gasPriceTier || '60-69'}
+                          onChange={(e) =>
+                            setMatrixForm({
+                              ...matrixForm,
+                              gasPriceTier: e.target.value as GasPriceTier,
+                            })
+                          }
+                          className="w-full min-h-[42px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl"
+                        >
+                          {GAS_PRICE_TIERS.map((tier) => (
+                            <option key={tier.id} value={tier.id}>
+                              {tier.shortLabel}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
 

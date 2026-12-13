@@ -1,6 +1,25 @@
-import React, { useMemo, useState } from 'react';
-import { Calculator, Info, MessagesSquare, Navigation, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  BookOpen,
+  Calculator,
+  FileWarning,
+  Fuel,
+  Info,
+  MessagesSquare,
+  Navigation,
+  PhoneCall,
+  Search,
+  ShieldCheck,
+} from 'lucide-react';
 import { calculateFares, formatPhp } from '../lib/bulanData';
+import {
+  BULAN_OFFICIAL_HOTLINES,
+  BULAN_ORDINANCE_ROUTES,
+  computeOrdinanceDiscountedFare,
+  GAS_PRICE_TIERS,
+  ORDINANCE_RULES_SUMMARY,
+  type GasPriceTier,
+} from '../lib/bulanOrdinance';
 import type { FareRules } from '../types';
 
 interface FareMatrixViewProps {
@@ -10,14 +29,30 @@ interface FareMatrixViewProps {
     distanceKm: number;
     expectedStudentFare: number;
   }) => void;
+  onFileOverchargeReport?: (prefill: {
+    routeDescription: string;
+    distanceKm: number;
+    expectedStudentFare: number;
+  }) => void;
 }
 
 export const FareMatrixView: React.FC<FareMatrixViewProps> = ({
   fareRules,
   onReportWithEstimate,
+  onFileOverchargeReport,
 }) => {
   const [distanceInput, setDistanceInput] = useState<string>('1.5');
   const [imgFailed, setImgFailed] = useState(false);
+  const [selectedTier, setSelectedTier] = useState<GasPriceTier>(
+    fareRules.gasPriceTier || '60-69'
+  );
+  const [routeSearch, setRouteSearch] = useState('');
+
+  useEffect(() => {
+    if (fareRules.gasPriceTier) {
+      setSelectedTier(fareRules.gasPriceTier);
+    }
+  }, [fareRules.gasPriceTier]);
 
   const parsedDistance = useMemo(() => {
     const num = Number.parseFloat(distanceInput);
@@ -27,6 +62,20 @@ export const FareMatrixView: React.FC<FareMatrixViewProps> = ({
   const computed = useMemo(
     () => calculateFares(parsedDistance, fareRules),
     [parsedDistance, fareRules]
+  );
+
+  const filteredRoutes = useMemo(() => {
+    const q = routeSearch.trim().toLowerCase();
+    if (!q) return BULAN_ORDINANCE_ROUTES;
+    return BULAN_ORDINANCE_ROUTES.filter(
+      (item) =>
+        item.route.toLowerCase().includes(q) || item.distanceLabel.toLowerCase().includes(q)
+    );
+  }, [routeSearch]);
+
+  const activeTierMeta = useMemo(
+    () => GAS_PRICE_TIERS.find((t) => t.id === selectedTier) || GAS_PRICE_TIERS[1],
+    [selectedTier]
   );
 
   const distanceQuickTable = [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0];
@@ -68,12 +117,14 @@ export const FareMatrixView: React.FC<FareMatrixViewProps> = ({
         <div className="lg:col-span-7 p-5 sm:p-6 flex flex-col justify-between space-y-5">
           <div>
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 text-balance">
-              Bulan Tricycle Fare Matrix & Offline Calculator
+              Bulan Tricycle Fare Matrix &amp; Offline Calculator
             </h1>
             <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
-              Check the estimated regular and discounted student fare for any distance even without
-              an internet connection. Calculations reflect the active fare configuration stored on
-              your device.
+              Check the estimated distance-based fare and the official{' '}
+              <span className="font-semibold text-slate-800">
+                Municipal Ordinance No. 2022-21
+              </span>{' '}
+              route tariff across Bulan barangays even without an internet connection.
             </p>
           </div>
 
@@ -170,9 +221,8 @@ export const FareMatrixView: React.FC<FareMatrixViewProps> = ({
             </div>
 
             <p className="text-xs text-slate-500 leading-relaxed">
-              Minimum student fare is {formatPhp(fareRules.minimumStudentFare)}. Calculations are
-              informational estimates and do not replace official municipal ordinances issued by the
-              Municipality of Bulan.
+              Minimum student fare is {formatPhp(fareRules.minimumStudentFare)}. GPS-based
+              calculations are estimates alongside the official route tariff below.
             </p>
 
             <button
@@ -241,7 +291,7 @@ export const FareMatrixView: React.FC<FareMatrixViewProps> = ({
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
                 Everyone can read the Freedom Wall to see commute tips and fare checks across Bulan.
-                Signed-in students can post thoughts and reply publicly or anonymously.
+                Signed-in users can post thoughts and reply publicly or anonymously.
               </p>
             </div>
             <div className="space-y-1.5">
@@ -259,12 +309,205 @@ export const FareMatrixView: React.FC<FareMatrixViewProps> = ({
           <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
             <Info className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
             <span>
-              BiyaheKo is an informational monitoring tool designed to support respectful,
-              evidence-based communication between Bulan students and tricycle drivers.
+              BiyaheKo is developed by Sorsogon State University – CICT Bulan Campus (BSIT 3-4) to
+              promote fair, transparent communication between Bulan students and tricycle drivers.
             </span>
           </div>
         </section>
       </div>
+
+      {/* Official Municipal Ordinance No. 2022-21 Route Tariff */}
+      <section className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm">
+        <div className="p-5 sm:p-6 border-b border-slate-200 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-5 h-5 text-teal-700 shrink-0" />
+                <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                  Official Fare Tariff — Municipal Ordinance No. 2022-21
+                </h2>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-600">
+                Sangguniang Bayan of Bulan, Sorsogon · Poblacion ↔ Barangay Routes (&ldquo;Hale sa
+                bongto pa-baryo o hale sa baryo pa-bongto&rdquo;).
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  aria-label="Search Bulan barangay or route"
+                  value={routeSearch}
+                  onChange={(e) => setRouteSearch(e.target.value)}
+                  placeholder="Search barangay or route..."
+                  className="w-full sm:w-56 min-h-[40px] pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Fuel className="w-4 h-4 text-teal-700 shrink-0" />
+                <select
+                  aria-label="Unleaded gasoline price range"
+                  value={selectedTier}
+                  onChange={(e) => setSelectedTier(e.target.value as GasPriceTier)}
+                  className="min-h-[40px] px-3 py-1.5 text-xs font-semibold bg-teal-50 text-teal-950 border border-teal-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  {GAS_PRICE_TIERS.map((tier) => (
+                    <option key={tier.id} value={tier.id}>
+                      {tier.label}
+                      {tier.id === (fareRules.gasPriceTier || '60-69') ? ' (Active)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200/80">
+            <span>
+              Showing fares for{' '}
+              <strong className="text-slate-900">{activeTierMeta.label}</strong> ({filteredRoutes.length}{' '}
+              of {BULAN_ORDINANCE_ROUTES.length} routes)
+            </span>
+            <span className="font-medium text-teal-800">
+              {fareRules.studentDiscountPercent}% statutory discount applied for Students, Seniors &amp; PWDs
+            </span>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto max-h-[440px] overflow-y-auto">
+          <table className="w-full text-xs sm:text-sm text-left border-collapse">
+            <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs text-slate-600 z-10">
+              <tr>
+                <th className="py-3 pl-5 pr-3 font-semibold">Tricycle Route</th>
+                <th className="py-3 px-3 font-semibold whitespace-nowrap">Dist. from Poblacion</th>
+                <th className="py-3 px-3 font-semibold whitespace-nowrap">Regular Fare</th>
+                <th className="py-3 px-3 font-semibold whitespace-nowrap text-teal-800">
+                  Student / Senior / PWD
+                </th>
+                <th className="py-3 px-3 font-semibold whitespace-nowrap">Special Trip (4×)</th>
+                <th className="py-3 pl-3 pr-5 font-semibold text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredRoutes.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-sm text-slate-500">
+                    No matching routes found for &ldquo;{routeSearch}&rdquo;.
+                  </td>
+                </tr>
+              ) : (
+                filteredRoutes.map((item) => {
+                  const regular = item.fares[selectedTier];
+                  const student = computeOrdinanceDiscountedFare(
+                    regular,
+                    fareRules.studentDiscountPercent
+                  );
+                  const specialTrip = regular * 4;
+                  const distKm = item.distanceKm ?? 1.5;
+
+                  return (
+                    <tr key={item.id} className="hover:bg-teal-50/40">
+                      <td className="py-3 pl-5 pr-3 font-semibold text-slate-900">{item.route}</td>
+                      <td className="py-3 px-3 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                        {item.distanceLabel}
+                      </td>
+                      <td className="py-3 px-3 font-mono tabular-nums text-slate-800 whitespace-nowrap">
+                        {formatPhp(regular)}
+                      </td>
+                      <td className="py-3 px-3 font-mono tabular-nums font-bold text-teal-700 whitespace-nowrap">
+                        {formatPhp(student)}
+                      </td>
+                      <td className="py-3 px-3 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                        {formatPhp(specialTrip)}
+                      </td>
+                      <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onReportWithEstimate({
+                                routeDescription: `Poblacion ↔ ${item.route} (${activeTierMeta.shortLabel})`,
+                                distanceKm: distKm,
+                                expectedStudentFare: student,
+                              })
+                            }
+                            className="px-2.5 py-1 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors"
+                          >
+                            Share
+                          </button>
+                          {onFileOverchargeReport && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onFileOverchargeReport({
+                                  routeDescription: `Poblacion ↔ ${item.route}`,
+                                  distanceKm: distKm,
+                                  expectedStudentFare: student,
+                                })
+                              }
+                              className="px-2.5 py-1 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors inline-flex items-center gap-1"
+                            >
+                              <FileWarning className="w-3 h-3" />
+                              Report
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Ordinance Statutory Rules & Hotlines */}
+        <div className="p-5 sm:p-6 bg-slate-50/70 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7 space-y-2.5">
+            <h3 className="text-sm font-bold text-slate-900">
+              Key Rules Under Bulan Municipal Ordinance No. 2022-21
+            </h3>
+            <ul className="space-y-1.5 text-xs text-slate-700 leading-relaxed list-disc pl-4">
+              {ORDINANCE_RULES_SUMMARY.map((rule) => (
+                <li key={rule}>{rule}</li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <PhoneCall className="w-4 h-4 text-teal-700" />
+              <h3 className="text-sm font-bold text-slate-900">Official Bulan Complaint Hotlines</h3>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Note the MTOP or plate number, photo if safe, driver details, and date, place, and
+              time before filing a report.
+            </p>
+            <div className="divide-y divide-slate-100">
+              {BULAN_OFFICIAL_HOTLINES.map((hotline) => (
+                <div
+                  key={hotline.number}
+                  className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="font-medium text-slate-700">{hotline.office}</span>
+                  <a
+                    href={`tel:${hotline.number}`}
+                    className="font-mono font-bold text-teal-800 hover:underline shrink-0"
+                  >
+                    {hotline.display}
+                  </a>
+                </div>
+              ))}
+            </div>
+            <p className="text-[11px] font-semibold italic text-slate-500 pt-1">
+              &ldquo;Sa May Prangkisa Nakaseguro Ka, Sa Kolorum Bahala Ka&rdquo;
+            </p>
+          </div>
+        </div>
+      </section>
     </div>
   );
 };

@@ -204,9 +204,15 @@ export default function App() {
             </button>
           </div>
 
-          <div className="flex items-center justify-center gap-2 text-xs text-slate-500">
-            <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0" />
-            <span>Protected under the Philippine Data Privacy Act of 2012 (RA 10173).</span>
+          <div className="text-center space-y-1.5">
+            <div className="flex items-center justify-center gap-2 text-xs text-slate-500">
+              <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0" />
+              <span>Protected under the Philippine Data Privacy Act of 2012 (RA 10173).</span>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Sorsogon State University – CICT Bulan Campus (BSIT 3-4) · Municipal Ordinance No.
+              2022-21 Reference
+            </p>
           </div>
         </div>
       </main>

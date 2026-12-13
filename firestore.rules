@@ -55,7 +55,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'versionName', 'effectiveDate', 'baseDistanceKm',
           'baseRegularFare', 'perKmRegularFare', 'studentDiscountPercent',
-          'minimumStudentFare', 'updatedAt'
+          'minimumStudentFare', 'gasPriceTier', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 120 &&
@@ -65,6 +65,7 @@ service cloud.firestore {
         data.perKmRegularFare is number && data.perKmRegularFare >= 0 && data.perKmRegularFare <= 500 &&
         data.studentDiscountPercent is number && data.studentDiscountPercent >= 0 && data.studentDiscountPercent <= 50 &&
         data.minimumStudentFare is number && data.minimumStudentFare >= 0 && data.minimumStudentFare <= 1000 &&
+        (!('gasPriceTier' in data) || data.gasPriceTier in ['provisional', '50-59', '60-69', '70-79', '80-89', '90-99']) &&
         data.updatedAt is string && data.updatedAt.size() >= 8 && data.updatedAt.size() <= 64;
     }
 

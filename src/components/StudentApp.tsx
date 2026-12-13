@@ -371,6 +371,7 @@ export const StudentApp: React.FC<StudentAppProps> = ({ onBackHome }) => {
           <FareMatrixView
             fareRules={fareRules}
             onReportWithEstimate={handleOpenWallFromTrip}
+            onFileOverchargeReport={handleOpenReportFromTrip}
           />
         )}
 
@@ -424,7 +425,7 @@ export const StudentApp: React.FC<StudentAppProps> = ({ onBackHome }) => {
       <footer className="hidden md:block border-t border-slate-200 bg-white">
         <div className="max-w-6xl mx-auto px-6 py-5 flex items-center justify-between text-xs text-slate-500">
           <span>BiyaheKo: Student Fare Tracker · Bulan, Sorsogon</span>
-          <span>Offline-First Student Tricycle Fare Monitoring</span>
+          <span>SorSU – CICT Bulan Campus · Offline-First Fare Monitoring</span>
         </div>
       </footer>
 

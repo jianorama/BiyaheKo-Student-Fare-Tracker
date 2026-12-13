@@ -164,6 +164,11 @@ try {
 } catch {
   // Column already exists
 }
+try {
+  db.exec(`ALTER TABLE fare_rules ADD COLUMN gas_price_tier TEXT NOT NULL DEFAULT '60-69'`);
+} catch {
+  // Column already exists
+}
 
 function hashServerPassword(rawPassword: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -587,6 +592,7 @@ function mapFareRulesRow(row: Record<string, unknown>) {
     perKmRegularFare: Number(row.per_km_regular_fare),
     studentDiscountPercent: Number(row.student_discount_percent),
     minimumStudentFare: Number(row.minimum_student_fare),
+    gasPriceTier: String(row.gas_price_tier || '60-69'),
     updatedAt: String(row.updated_at),
   };
 }
@@ -1644,6 +1650,9 @@ async function startServer() {
     const perKmRegularFare = Number(body.perKmRegularFare ?? 3);
     const studentDiscountPercent = Number(body.studentDiscountPercent ?? 20);
     const minimumStudentFare = Number(body.minimumStudentFare ?? 12);
+    const allowedTiers = ['provisional', '50-59', '60-69', '70-79', '80-89', '90-99'];
+    const rawTier = String(body.gasPriceTier || '60-69').trim();
+    const gasPriceTier = allowedTiers.includes(rawTier) ? rawTier : '60-69';
 
     if (
       !versionName ||
@@ -1668,7 +1677,7 @@ async function startServer() {
     if (existing) {
       db.prepare(
         `UPDATE fare_rules
-         SET version_name = ?, effective_date = ?, base_distance_km = ?, base_regular_fare = ?, per_km_regular_fare = ?, student_discount_percent = ?, minimum_student_fare = ?, updated_at = ?
+         SET version_name = ?, effective_date = ?, base_distance_km = ?, base_regular_fare = ?, per_km_regular_fare = ?, student_discount_percent = ?, minimum_student_fare = ?, gas_price_tier = ?, updated_at = ?
          WHERE id = ?`
       ).run(
         versionName,
@@ -1678,13 +1687,14 @@ async function startServer() {
         perKmRegularFare,
         studentDiscountPercent,
         minimumStudentFare,
+        gasPriceTier,
         now,
         existing.id
       );
     } else {
       db.prepare(
-        `INSERT INTO fare_rules (id, version_name, effective_date, base_distance_km, base_regular_fare, per_km_regular_fare, student_discount_percent, minimum_student_fare, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO fare_rules (id, version_name, effective_date, base_distance_km, base_regular_fare, per_km_regular_fare, student_discount_percent, minimum_student_fare, gas_price_tier, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         'bulan-matrix-active',
         versionName,
@@ -1694,6 +1704,7 @@ async function startServer() {
         perKmRegularFare,
         studentDiscountPercent,
         minimumStudentFare,
+        gasPriceTier,
         now
       );
     }

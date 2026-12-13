@@ -27,6 +27,10 @@ import {
   formatPhp,
   SIMULATED_BULAN_ROUTES,
 } from '../lib/bulanData';
+import {
+  BULAN_ORDINANCE_ROUTES,
+  computeOrdinanceDiscountedFare,
+} from '../lib/bulanOrdinance';
 import type { FareRules, GpsPoint, StudentProfile, TripRecord } from '../types';
 
 interface RideTrackerViewProps {
@@ -577,28 +581,65 @@ export const RideTrackerView: React.FC<RideTrackerViewProps> = ({
             )}
 
             {mode === 'manual' && (
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                <label
-                  htmlFor="manual-km-input"
-                  className="text-xs font-semibold text-slate-800 flex items-center gap-1.5"
-                >
-                  <Keyboard className="w-4 h-4 text-teal-700" />
-                  Enter Trip Distance Manually (km)
-                </label>
-                <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
-                  <input
-                    id="manual-km-input"
-                    type="number"
-                    min="0.1"
-                    max="200"
-                    step="0.05"
-                    value={manualDistanceInput}
-                    onChange={(e) => setManualDistanceInput(e.target.value)}
-                    className="w-full sm:w-48 min-h-[44px] px-3.5 py-2 text-base font-mono font-semibold bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                  <span className="text-xs text-slate-500">
-                    Use when GPS permission is denied or checking a known route distance.
-                  </span>
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <div>
+                  <label
+                    htmlFor="tracker-ord-preset"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Official Ordinance No. 2022-21 Route Preset (Optional)
+                  </label>
+                  <select
+                    id="tracker-ord-preset"
+                    defaultValue=""
+                    onChange={(e) => {
+                      const found = BULAN_ORDINANCE_ROUTES.find((r) => r.id === e.target.value);
+                      if (!found) return;
+                      setOriginLabel('Bulan Poblacion');
+                      setDestinationLabel(found.route);
+                      setManualDistanceInput((found.distanceKm ?? 1.5).toFixed(2));
+                    }}
+                    className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  >
+                    <option value="">Pick a Bulan Poblacion ↔ Barangay route...</option>
+                    {BULAN_ORDINANCE_ROUTES.map((r) => {
+                      const reg = r.fares[fareRules.gasPriceTier || '60-69'];
+                      const stu = computeOrdinanceDiscountedFare(
+                        reg,
+                        fareRules.studentDiscountPercent
+                      );
+                      return (
+                        <option key={r.id} value={r.id}>
+                          {r.route} ({r.distanceLabel}) — Ord. Student Fare {formatPhp(stu)}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div className="space-y-2">
+                  <label
+                    htmlFor="manual-km-input"
+                    className="text-xs font-semibold text-slate-800 flex items-center gap-1.5"
+                  >
+                    <Keyboard className="w-4 h-4 text-teal-700" />
+                    Enter Trip Distance Manually (km)
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+                    <input
+                      id="manual-km-input"
+                      type="number"
+                      min="0.1"
+                      max="200"
+                      step="0.05"
+                      value={manualDistanceInput}
+                      onChange={(e) => setManualDistanceInput(e.target.value)}
+                      className="w-full sm:w-48 min-h-[44px] px-3.5 py-2 text-base font-mono font-semibold bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                    <span className="text-xs text-slate-500">
+                      Use when GPS permission is denied or checking a known route distance.
+                    </span>
+                  </div>
                 </div>
               </div>
             )}

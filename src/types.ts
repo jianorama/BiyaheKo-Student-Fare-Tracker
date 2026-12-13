@@ -1,3 +1,5 @@
+import type { GasPriceTier } from './lib/bulanOrdinance';
+
 export type EducationLevel = 'High School' | 'College';
 
 export type VerificationStatus = 'pending' | 'verified' | 'rejected';
@@ -20,6 +22,7 @@ export interface FareRules {
   perKmRegularFare: number;
   studentDiscountPercent: number;
   minimumStudentFare: number;
+  gasPriceTier?: GasPriceTier;
   updatedAt: string;
 }
 

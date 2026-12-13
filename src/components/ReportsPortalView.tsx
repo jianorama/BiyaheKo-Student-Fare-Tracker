@@ -5,12 +5,18 @@ import {
   FileWarning,
   Lock,
   MessageSquare,
+  PhoneCall,
   Send,
   ShieldAlert,
   Trash2,
   Truck,
 } from 'lucide-react';
 import { calculateFares, formatPhp } from '../lib/bulanData';
+import {
+  BULAN_OFFICIAL_HOTLINES,
+  BULAN_ORDINANCE_ROUTES,
+  computeOrdinanceDiscountedFare,
+} from '../lib/bulanOrdinance';
 import type { FareDisputeReport, FareRules, StudentProfile } from '../types';
 
 interface ReportsPortalViewProps {
@@ -56,6 +62,7 @@ export const ReportsPortalView: React.FC<ReportsPortalViewProps> = ({
   const [additionalDetails, setAdditionalDetails] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [ordinanceFareOverride, setOrdinanceFareOverride] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null
   );
@@ -64,6 +71,9 @@ export const ReportsPortalView: React.FC<ReportsPortalViewProps> = ({
     if (!prefill) return;
     setRouteDescription(prefill.routeDescription || '');
     setDistanceInput(prefill.distanceKm ? prefill.distanceKm.toFixed(2) : '2.00');
+    setOrdinanceFareOverride(
+      prefill.expectedStudentFare > 0 ? prefill.expectedStudentFare : null
+    );
     onClearPrefill?.();
   }, [prefill, onClearPrefill]);
 
@@ -80,9 +90,24 @@ export const ReportsPortalView: React.FC<ReportsPortalViewProps> = ({
   }, [amountChargedInput]);
 
   const computedExpected = useMemo(
-    () => calculateFares(parsedDistance, fareRules).studentFare,
-    [parsedDistance, fareRules]
+    () =>
+      ordinanceFareOverride !== null
+        ? ordinanceFareOverride
+        : calculateFares(parsedDistance, fareRules).studentFare,
+    [ordinanceFareOverride, parsedDistance, fareRules]
   );
+
+  const handleSelectOrdinanceRoute = (routeId: string) => {
+    if (!routeId) return;
+    const found = BULAN_ORDINANCE_ROUTES.find((r) => r.id === routeId);
+    if (!found) return;
+    const tier = fareRules.gasPriceTier || '60-69';
+    const regFare = found.fares[tier];
+    const stuFare = computeOrdinanceDiscountedFare(regFare, fareRules.studentDiscountPercent);
+    setRouteDescription(`Poblacion ↔ ${found.route}`);
+    setDistanceInput((found.distanceKm ?? 1.5).toFixed(2));
+    setOrdinanceFareOverride(stuFare);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -230,6 +255,25 @@ export const ReportsPortalView: React.FC<ReportsPortalViewProps> = ({
               </div>
 
               <div>
+                <label htmlFor="report-ord-route" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Quick-Fill Official Route (Ord. No. 2022-21, Optional)
+                </label>
+                <select
+                  id="report-ord-route"
+                  defaultValue=""
+                  onChange={(e) => handleSelectOrdinanceRoute(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 text-xs bg-teal-50/60 border border-teal-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  <option value="">Select a Bulan Barangay / Poblacion route...</option>
+                  {BULAN_ORDINANCE_ROUTES.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.route} ({item.distanceLabel})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
                 <label htmlFor="report-route" className="block text-xs font-semibold text-slate-700 mb-1">
                   Route Taken *
                 </label>
@@ -257,7 +301,10 @@ export const ReportsPortalView: React.FC<ReportsPortalViewProps> = ({
                     step="0.05"
                     required
                     value={distanceInput}
-                    onChange={(e) => setDistanceInput(e.target.value)}
+                    onChange={(e) => {
+                      setOrdinanceFareOverride(null);
+                      setDistanceInput(e.target.value);
+                    }}
                     className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white"
                   />
                 </div>
@@ -329,103 +376,132 @@ export const ReportsPortalView: React.FC<ReportsPortalViewProps> = ({
         </div>
       </section>
 
-      <section className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-5 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">My Fare Reports</h2>
-            <p className="text-xs text-slate-600 mt-0.5">
-              Track report status, driver explanation, and official administrator responses.
-            </p>
+      <div className="lg:col-span-7 space-y-6">
+        <section className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">My Fare Reports</h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Track report status, driver explanation, and official administrator responses.
+              </p>
+            </div>
+            <span className="text-xs font-mono text-slate-500">{reports.length} reports</span>
           </div>
-          <span className="text-xs font-mono text-slate-500">{reports.length} reports</span>
-        </div>
 
-        {reports.length === 0 ? (
-          <div className="py-12 text-center space-y-2 border-t border-slate-100">
-            <ShieldAlert className="w-7 h-7 text-slate-400 mx-auto" />
-            <p className="text-sm font-medium text-slate-700">No fare dispute reports submitted</p>
-            <p className="text-xs text-slate-500">
-              Submitted reports will appear here with driver and administrator responses.
-            </p>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-200 border-t border-slate-200">
-            {reports.map((rep) => {
-              const overcharge = Math.max(0, rep.amountCharged - rep.expectedStudentFare);
-              const canDelete = rep.status === 'Submitted';
-              return (
-                <article key={rep.id} className="py-5 first:pt-4 last:pb-0 space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono font-bold text-sm text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-lg">
-                          {rep.plateNumber}
-                        </span>
-                        <span className="text-xs font-semibold text-teal-800">{rep.status}</span>
-                        {rep.pendingSync && (
-                          <span className="text-[11px] text-amber-700 font-medium">
-                            Queued offline
+          {reports.length === 0 ? (
+            <div className="py-12 text-center space-y-2 border-t border-slate-100">
+              <ShieldAlert className="w-7 h-7 text-slate-400 mx-auto" />
+              <p className="text-sm font-medium text-slate-700">No fare dispute reports submitted</p>
+              <p className="text-xs text-slate-500">
+                Submitted reports will appear here with driver and administrator responses.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200 border-t border-slate-200">
+              {reports.map((rep) => {
+                const overcharge = Math.max(0, rep.amountCharged - rep.expectedStudentFare);
+                const canDelete = rep.status === 'Submitted';
+                return (
+                  <article key={rep.id} className="py-5 first:pt-4 last:pb-0 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-bold text-sm text-slate-900 bg-slate-100 px-2.5 py-0.5 rounded-lg">
+                            {rep.plateNumber}
                           </span>
-                        )}
+                          <span className="text-xs font-semibold text-teal-800">{rep.status}</span>
+                          {rep.pendingSync && (
+                            <span className="text-[11px] text-amber-700 font-medium">
+                              Queued offline
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm font-semibold text-slate-900 mt-1.5">
+                          {rep.routeDescription}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {rep.distanceKm.toFixed(2)} km · Charged {formatPhp(rep.amountCharged)} vs.
+                          Expected {formatPhp(rep.expectedStudentFare)}{' '}
+                          {overcharge > 0 && (
+                            <span className="text-red-700 font-semibold">
+                              (+{formatPhp(overcharge)})
+                            </span>
+                          )}
+                        </p>
                       </div>
-                      <p className="text-sm font-semibold text-slate-900 mt-1.5">
-                        {rep.routeDescription}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {rep.distanceKm.toFixed(2)} km · Charged {formatPhp(rep.amountCharged)} vs.
-                        Expected {formatPhp(rep.expectedStudentFare)}{' '}
-                        {overcharge > 0 && (
-                          <span className="text-red-700 font-semibold">
-                            (+{formatPhp(overcharge)})
-                          </span>
-                        )}
-                      </p>
+
+                      {canDelete && (
+                        <button
+                          type="button"
+                          disabled={deletingId === rep.id}
+                          onClick={() => void handleDelete(rep.id)}
+                          className="min-h-[34px] px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 border border-red-200 rounded-lg inline-flex items-center gap-1 transition-colors disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
+                      )}
                     </div>
 
-                    {canDelete && (
-                      <button
-                        type="button"
-                        disabled={deletingId === rep.id}
-                        onClick={() => void handleDelete(rep.id)}
-                        className="min-h-[34px] px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 border border-red-200 rounded-lg inline-flex items-center gap-1 transition-colors disabled:opacity-50"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Delete
-                      </button>
+                    {rep.additionalDetails && (
+                      <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200/80">
+                        {rep.additionalDetails}
+                      </p>
                     )}
-                  </div>
 
-                  {rep.additionalDetails && (
-                    <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200/80">
-                      {rep.additionalDetails}
-                    </p>
-                  )}
-
-                  {rep.driverReply && (
-                    <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1">
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-blue-950">
-                        <Truck className="w-3.5 h-3.5 text-blue-700" />
-                        <span>Driver Reply ({rep.plateNumber})</span>
+                    {rep.driverReply && (
+                      <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-blue-950">
+                          <Truck className="w-3.5 h-3.5 text-blue-700" />
+                          <span>Driver Reply ({rep.plateNumber})</span>
+                        </div>
+                        <p className="text-xs text-blue-900 leading-relaxed">{rep.driverReply}</p>
                       </div>
-                      <p className="text-xs text-blue-900 leading-relaxed">{rep.driverReply}</p>
-                    </div>
-                  )}
+                    )}
 
-                  {rep.adminResponse && (
-                    <div className="p-3.5 rounded-xl bg-teal-50/70 border border-teal-200 space-y-1">
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-teal-950">
-                        <MessageSquare className="w-3.5 h-3.5 text-teal-700" />
-                        <span>Administrator Response</span>
+                    {rep.adminResponse && (
+                      <div className="p-3.5 rounded-xl bg-teal-50/70 border border-teal-200 space-y-1">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-teal-950">
+                          <MessageSquare className="w-3.5 h-3.5 text-teal-700" />
+                          <span>Administrator Response</span>
+                        </div>
+                        <p className="text-xs text-teal-900 leading-relaxed">{rep.adminResponse}</p>
                       </div>
-                      <p className="text-xs text-teal-900 leading-relaxed">{rep.adminResponse}</p>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        <section className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 space-y-3 shadow-sm">
+          <div className="flex items-center gap-2">
+            <PhoneCall className="w-4 h-4 text-teal-700" />
+            <h2 className="text-sm font-bold text-slate-900">
+              Official Bulan Reporting Hotlines (Ordinance No. 2022-21)
+            </h2>
           </div>
-        )}
-      </section>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            For formal complaints, note the tricycle MTOP or plate number, driver details, and the
+            date, place, and time of the ride.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {BULAN_OFFICIAL_HOTLINES.map((hotline) => (
+              <a
+                key={hotline.number}
+                href={`tel:${hotline.number}`}
+                className="p-3 rounded-xl bg-slate-50 hover:bg-teal-50 border border-slate-200 hover:border-teal-200 transition-colors space-y-0.5"
+              >
+                <p className="text-[11px] font-medium text-slate-600 line-clamp-1">
+                  {hotline.office}
+                </p>
+                <p className="text-xs font-mono font-bold text-teal-800">{hotline.display}</p>
+              </a>
+            ))}
+          </div>
+        </section>
+      </div>
     </div>
   );
 };
